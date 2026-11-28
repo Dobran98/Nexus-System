@@ -20,10 +20,12 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { action } = body;
+    // Compatibilidad retroactiva: kotlinx.serialization sin encodeDefaults=true omite action="register_device"
+    const resolvedAction = action || (body?.deviceUid && body?.model ? 'register_device' : '');
     const serviceSb = getServiceSupabase();
 
     // 1. REGISTRO / HEARTBEAT DESDE APK ANDROID (vía RPC SECURITY DEFINER)
-    if (action === 'register_device') {
+    if (resolvedAction === 'register_device') {
       const { deviceUid, model, simPhoneNumber, carrierName, batteryPct, networkType, appVersion, isDefaultDialer } = body;
       if (!deviceUid || !model) {
         return NextResponse.json({ error: 'deviceUid y model son obligatorios' }, { status: 400 });
@@ -46,7 +48,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 2. VINCULAR SESIÓN DESDE PC WEB CON PIN
-    if (action === 'pair_session') {
+    if (resolvedAction === 'pair_session') {
       const supabase = createSupabaseServerClient();
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError || !authData?.user) {
@@ -109,7 +111,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. DESVINCULAR / CERRAR TURNO
-    if (action === 'unpair_session') {
+    if (resolvedAction === 'unpair_session') {
       const { sessionId, deviceId, reason = 'operator_ended_shift' } = body;
       let operatorId: string | null = null;
       try {

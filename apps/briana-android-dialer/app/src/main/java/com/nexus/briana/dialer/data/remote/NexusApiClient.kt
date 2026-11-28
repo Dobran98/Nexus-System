@@ -32,7 +32,10 @@ data class HeartbeatResult(
 class NexusApiClient(context: Context) {
     private val prefs = ShiftPreferences(context)
     private val dao = BrianaDatabase.getInstance(context).pendingTelemetryDao()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
     private val mediaType = "application/json; charset=utf-8".toMediaType()
 
     @Volatile
