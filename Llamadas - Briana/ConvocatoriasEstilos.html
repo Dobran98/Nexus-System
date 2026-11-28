@@ -1,0 +1,198 @@
+<style>
+  /* ==========================================================================
+     BRIANA · MODO CONVOCATORIA (estilos aditivos, sin sobrescribir Briana)
+     ========================================================================== */
+  #seccion-convocatoria .glass-card {
+    border: 1px solid rgba(15, 23, 42, 0.06);
+  }
+
+  /* KPIs en una sola cuadrícula: las tarjetas configuradas se agregan
+     como hermanas de las base, sin filas anidadas ni desorden visual. */
+  #seccion-convocatoria .conv-kpi-grid {
+    align-items: stretch;
+  }
+  #seccion-convocatoria .conv-kpi-col .glass-card {
+    min-height: 104px;
+  }
+
+  #conv-select-campana,
+  #conv-f-estado,
+  #conv-f-municipio,
+  #conv-f-estatus,
+  #conv-f-texto {
+    font-size: 0.85rem;
+  }
+
+  #conv-tabla-body td {
+    font-size: 0.82rem;
+    vertical-align: middle;
+  }
+
+  .conv-badge {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .conv-badge.pendiente     { background: #e2e8f0; color: #475569; }
+  .conv-badge.confirmado    { background: #d1fae5; color: #047857; }
+  .conv-badge.no-contesta   { background: #fef3c7; color: #b45309; }
+  .conv-badge.buzon         { background: #ede9fe; color: #6d28d9; }
+  .conv-badge.equivocado    { background: #fee2e2; color: #b91c1c; }
+  .conv-badge.no-participa  { background: #f1f5f9; color: #64748b; }
+
+  .conv-btn-gestionar {
+    border-radius: 999px;
+    font-size: 0.72rem;
+    padding: 4px 11px;
+    font-weight: 700;
+  }
+
+  .conv-modal-content {
+    border-radius: 18px;
+    overflow: hidden;
+    border: none;
+  }
+  .conv-modal-content .modal-header {
+    background: linear-gradient(135deg, #4f46e5, #2563eb);
+    color: #fff;
+    border-bottom: none;
+  }
+  .conv-modal-content .modal-header .text-muted { color: rgba(255,255,255,0.8) !important; }
+  .conv-modal-content .modal-header .btn-close { filter: brightness(0) invert(1); }
+  .conv-modal-content .modal-footer { background: #f8fafc; border-top: 1px solid #e2e8f0; }
+
+  .conv-panel-izq { background: #ffffff; }
+  .conv-panel-der { background: #f1f5f9; }
+
+  /* Toggle flotante del menú lateral (aditivo). */
+  .conv-sidebar-toggle {
+    position: fixed;
+    top: 16px;
+    left: calc(var(--sidebar-width) + 14px);
+    z-index: 1200;
+    width: 38px;
+    height: 38px;
+    border: none;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #4f46e5, #2563eb);
+    color: #fff;
+    font-size: 0.95rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 6px 18px rgba(37, 99, 235, 0.35);
+    transition: left 0.3s ease, transform 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .conv-sidebar-toggle:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 9px 24px rgba(37, 99, 235, 0.45);
+  }
+
+  .conv-sidebar-toggle:focus-visible {
+    outline: 3px solid rgba(59, 130, 246, 0.35);
+    outline-offset: 2px;
+  }
+
+  body.conv-sidebar-oculto .conv-sidebar-toggle { left: 14px; }
+  body.conv-sidebar-oculto .main-content { margin-left: 0 !important; }
+
+  .conv-dialogo {
+    background: #eef2ff;
+    border-left: 4px solid #4f46e5;
+    color: #312e81;
+    white-space: pre-wrap;
+  }
+
+  .conv-ficha {
+    min-height: 420px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.78rem;
+    line-height: 1.5;
+    resize: vertical;
+    background: #fff;
+    border: 1px solid #cbd5e1;
+  }
+
+  .conv-total {
+    background: #ecfdf5;
+    border-left: 4px solid #10b981;
+    color: #065f46;
+  }
+
+  .conv-campo-wrapper { margin-bottom: 0.85rem; }
+  .conv-campo-wrapper .form-label { font-size: 0.76rem; margin-bottom: 0.25rem; }
+  .conv-campo-wrapper .form-control,
+  .conv-campo-wrapper .form-select { font-size: 0.82rem; }
+
+  .conv-seccion-card {
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    margin-bottom: 1rem;
+    background: #fbfdff;
+  }
+  .conv-seccion-card .card-header {
+    background: #eef2ff;
+    padding: 6px 12px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+  .conv-seccion-card .card-header h6 { font-size: 0.78rem; }
+
+  .conv-progress-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 7px;
+    font-size: 0.76rem;
+  }
+  .conv-progress-row .bar {
+    flex: 1;
+    height: 7px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    overflow: hidden;
+  }
+  .conv-progress-row .bar > div {
+    height: 100%;
+    background: linear-gradient(90deg, #4f46e5, #10b981);
+  }
+
+  /* Selector de modalidad inyectado en el editor de campañas de Briana */
+  #conv-modalidad-panel {
+    border: 1px dashed #4f46e5;
+    background: #eef2ff;
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  #conv-modalidad-panel .form-label { font-size: 0.74rem; font-weight: 800; }
+  #conv-modalidad-panel .conv-user-estados { font-size: 0.7rem; padding: 2px 4px; height: 30px; }
+  #conv-modalidad-panel .conv-user-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  #conv-modalidad-panel .conv-user-row .conv-user-nombre {
+    width: 120px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #334155;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Modo oscuro (respeta body.dark-mode de Briana) */
+  body.dark-mode .conv-panel-izq { background: #0f172a; color: #e2e8f0; }
+  body.dark-mode .conv-panel-der { background: #1e293b; color: #e2e8f0; }
+  body.dark-mode .conv-ficha { background: #0b1220; color: #e2e8f0; border-color: #475569; }
+  body.dark-mode .conv-dialogo { background: #1e293b; color: #c7d2fe; }
+  body.dark-mode .conv-modal-content .modal-footer { background: #0f172a; border-color: #334155; }
+  body.dark-mode .conv-seccion-card { background: #1e293b; border-color: #334155; }
+  body.dark-mode .conv-seccion-card .card-header { background: #312e81; border-color: #4338ca; }
+  body.dark-mode #conv-modalidad-panel { background: #1e293b; }
+  body.dark-mode #conv-modalidad-panel .conv-user-nombre { color: #cbd5e1; }
+</style>

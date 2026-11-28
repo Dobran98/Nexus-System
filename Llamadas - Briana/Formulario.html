@@ -54,11 +54,13 @@
           <button class="btn btn-outline-primary btn-sm text-start" onclick="habilitarInputCampo('texto')"><i class="fas fa-font me-2"></i> Texto Corto</button>
           <button class="btn btn-outline-primary btn-sm text-start" onclick="habilitarInputCampo('textarea')"><i class="fas fa-align-left me-2"></i> Texto Largo (Obs.)</button>
           <button class="btn btn-outline-secondary btn-sm text-start" onclick="habilitarInputCampo('numerico')"><i class="fas fa-hashtag me-2"></i> Numérico</button>
+          <button class="btn btn-outline-secondary btn-sm text-start" onclick="habilitarInputCampo('suma_validada')"><i class="fas fa-calculator me-2"></i> Numérico con Total</button>
           <button class="btn btn-outline-secondary btn-sm text-start" onclick="habilitarInputCampo('porcentaje')"><i class="fas fa-percent me-2"></i> Porcentual (%)</button>
           <button class="btn btn-outline-success btn-sm text-start" onclick="habilitarInputCampo('telefono')"><i class="fas fa-phone me-2"></i> Teléfono Simple</button>
           <button class="btn btn-outline-success btn-sm text-start" onclick="habilitarInputCampo('telefono_ve')"><i class="fas fa-mobile-alt me-2"></i> Teléfono (VZLA 2025)</button>
           <button class="btn btn-outline-danger btn-sm text-start" onclick="habilitarInputCampo('correo')"><i class="fas fa-envelope me-2"></i> Correo</button>
           <button class="btn btn-outline-info btn-sm text-start" onclick="habilitarInputCampo('fecha')"><i class="fas fa-calendar me-2"></i> Fecha</button>
+          <button class="btn btn-outline-info btn-sm text-start" onclick="habilitarInputCampo('hora')"><i class="fas fa-clock me-2"></i> Hora</button>
           <button class="btn btn-outline-dark btn-sm text-start" onclick="habilitarInputCampo('documento_identidad')"><i class="fas fa-id-card me-2"></i> Documento Identidad</button>
           <hr class="my-1">
           <button class="btn btn-outline-secondary btn-sm text-start" onclick="habilitarInputCampo('checkbox')"><i class="fas fa-check-square me-2"></i> Checkbox Dinámico</button>
@@ -121,6 +123,12 @@
 
             <div id="config-doc-container" style="display:none;" class="mb-3">
               <p class="small text-muted mb-1">Los prefijos fijos son V-, E-, J-, G-. El campo solo aceptará números (sin puntos).</p>
+            </div>
+
+            <div id="config-suma-container" style="display:none;" class="mb-3">
+              <label class="extra-small fw-bold text-uppercase text-muted d-block mb-1">Ítems a sumar (uno por línea)</label>
+              <textarea id="campo-suma-items" class="form-control form-control-sm" rows="4" placeholder="Niños&#10;Jóvenes&#10;Adultos"></textarea>
+              <div class="form-text">El operador escribe el total y el sistema exigirá que la suma de los ítems sea exactamente igual.</div>
             </div>
 
             <div id="config-territorio-container" style="display:none;" class="mb-3">

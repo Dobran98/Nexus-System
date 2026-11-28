@@ -1,0 +1,3410 @@
+<script>
+  /* ===========================================================================
+     BRIANA · MODO CONVOCATORIA / DIRECTORIO  (ConvocatoriasLogica.html)
+     Todo está namespaced en ConvocatoriasUI. No sobrescribe variables nativas.
+     =========================================================================== */
+  const ConvocatoriasUI = {
+
+    ESTATUS: ['Pendiente', 'Exitosa', 'Fallida'],
+
+    // Emojis construidos por code point: no dependen del charset del archivo.
+    EMOJI: {
+      bandera: String.fromCodePoint(0x1F1FB, 0x1F1EA),
+      fecha: String.fromCodePoint(0x1F4C5),
+      hora: String.fromCodePoint(0x1F550),
+      comuna: String.fromCodePoint(0x1F3D8) + String.fromCodePoint(0xFE0F),
+      personas: String.fromCodePoint(0x1F465),
+      numero: String.fromCodePoint(0x1F522),
+      correo: String.fromCodePoint(0x1F4E7),
+      telefono: String.fromCodePoint(0x1F4DE),
+      documento: String.fromCodePoint(0x1FAAA),
+      direccion: String.fromCodePoint(0x1F4CD),
+      pin: String.fromCodePoint(0x1F4CC),
+      nota: String.fromCodePoint(0x270F) + String.fromCodePoint(0xFE0F)
+    },
+
+    // Hueco visible para los campos aún vacíos de la ficha completa.
+    FICHA_VACIO: '____________',
+
+    PREFIJOS_RESPALDO: {
+      movil: ['0412', '0422', '0414', '0424', '0416', '0426'],
+      fijo: [
+        '0212', '0234', '0235', '0237', '0238', '0239', '0240', '0241', '0242', '0243', '0244', '0245', '0246', '0247', '0248', '0249',
+        '0251', '0252', '0253', '0254', '0255', '0256', '0257', '0258', '0259', '0261', '0262', '0263', '0264', '0265', '0266', '0267',
+        '0268', '0269', '0271', '0272', '0273', '0274', '0275', '0276', '0277', '0278', '0279', '0281', '0282', '0283', '0285', '0286',
+        '0287', '0288', '0289', '0291', '0292', '0293', '0294', '0295'
+      ]
+    },
+
+    ACTUAL: null,          // { campana, campos, secciones, headers, estadosPermitidos, campoSuma }
+    CAMPANAS: [],
+    FILTRO_ESTADOS: null,
+    FILTRO_MUNICIPIOS: null,
+    CONSULTA_ACTUAL: '',
+    RESERVA_ID: '',
+    RESERVA_TIMER: null,
+    ABRIENDO_GESTION: false,
+    FILAS: [],
+    REGISTRO: null,
+    ID_GESTION: null,
+    ESTATUS_ACTUAL: '',
+    CAMPOS: [],
+    SECCIONES: [],
+    ESTADOS_DISPONIBLES: [],
+    ESTADOS_CARGADOS_PARA: '',
+    ESTADOS_EFECTIVOS: null,
+    REINTENTO_POR_OPCION: {},
+    CAMPOS_INFO_COMPLETA: null,
+    KPI_CONFIG: {},
+    REPORTE: null,
+    REPORTE_SECCION: '0',
+    REPORTE_FILTROS: null,
+    REPORTE_BASE: '',
+    LOTE_WS: null,
+    CONS_FICHAS: [],
+    CONS_VISTA: 'todas',
+    CONS_INDICE: 0,
+    EDICION: null,
+    BUSCAR_TIMER: null,
+    AGENDA_TIMER: null,
+    AGENDA_NOTIFICADOS: {},
+    MODO_OPERADOR: false,
+    INSTALADO: false,
+    SIDEBAR_OCULTO: false,
+    SIDEBAR_ID: '',
+
+    // -------------------------------------------------------------- utilidades
+    esc: function (valor) {
+      return String(valor == null ? '' : valor).replace(/[&<>"']/g, function (c) {
+        return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+      });
+    },
+
+    cssEsc: function (valor) {
+      const texto = String(valor == null ? '' : valor);
+      if (window.CSS && typeof CSS.escape === 'function') return CSS.escape(texto);
+      return texto.replace(/([^\w-])/g, '\\$1');
+    },
+
+    parsearCsv: function (texto) {
+      const filas = [];
+      let fila = [];
+      let campo = '';
+      let enComillas = false;
+      const t = String(texto || '').replace(/^\uFEFF/, '');
+      for (let i = 0; i < t.length; i++) {
+        const c = t[i];
+        if (enComillas) {
+          if (c === '"') {
+            if (t[i + 1] === '"') { campo += '"'; i++; }
+            else enComillas = false;
+          } else {
+            campo += c;
+          }
+        } else if (c === '"' && campo === '') {
+          enComillas = true;
+        } else if (c === ',') {
+          fila.push(campo);
+          campo = '';
+        } else if (c === '\n') {
+          fila.push(campo);
+          filas.push(fila);
+          fila = [];
+          campo = '';
+        } else if (c !== '\r') {
+          campo += c;
+        }
+      }
+      if (campo !== '' || fila.length) {
+        fila.push(campo);
+        filas.push(fila);
+      }
+      return filas;
+    },
+
+    // --------------------------------- exclusión SOLO en ficha / consolidado
+    normLimpia: function (valor) {
+      return String(valor == null ? '' : valor)
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+    },
+
+    esSeccionInterna: function (nombre) {
+      return /datos del nuevo responsable|nuevo responsable|responsable nuevo/
+        .test(this.normLimpia(nombre));
+    },
+
+    esCampoInterno: function (campo, secciones) {
+      if (!campo) return true;
+      const idsInternas = {};
+      (secciones || []).forEach(function (s) {
+        if (s && ConvocatoriasUI.esSeccionInterna(s.nombre || s.label || '')) idsInternas[s.id] = true;
+      });
+      if (campo.seccion && idsInternas[campo.seccion]) return true;
+
+      const etiqueta = this.normLimpia(campo.label || campo.nombre || '');
+      if (!etiqueta) return true;
+      if (this.esEtiquetaEstadoLlamada(etiqueta)) return true;
+      return false;
+    },
+
+    /** Campos que se omiten SOLO del texto de ficha/consolidado. */
+    camposParaFicha: function (campos, secciones) {
+      return (campos || []).filter(function (c) {
+        return !ConvocatoriasUI.esCampoInterno(c, secciones);
+      });
+    },
+
+    tipoCampo: function (campo) { return this.normLimpia(campo && campo.tipo); },
+
+    etiquetaCampo: function (campo) {
+      return String((campo && (campo.label || campo.nombre)) || '').trim();
+    },
+
+    esPregunta: function (campo) {
+      const tipo = this.tipoCampo(campo);
+      const etiqueta = this.etiquetaCampo(campo);
+      return ['radio', 'checkbox', 'cascada', 'select_busqueda'].indexOf(tipo) !== -1 ||
+        /\?\s*$/.test(etiqueta);
+    },
+
+    emojiCampo: function (campo) {
+      const tipo = this.tipoCampo(campo);
+      const etiqueta = this.normLimpia(this.etiquetaCampo(campo));
+      if (tipo === 'fecha' || /fecha/.test(etiqueta)) return this.EMOJI.fecha;
+      if (tipo === 'hora' || /hora|horario/.test(etiqueta)) return this.EMOJI.hora;
+      if (/consejos?\s+comunales?|comuna|comunitari/.test(etiqueta)) return this.EMOJI.comuna;
+      if (/cantidad\s+(?:de\s+)?personas|personas\s+a\s+movilizar|movilizar|beneficiarios|participantes|asistentes/.test(etiqueta)) return this.EMOJI.personas;
+      if (tipo === 'numerico' || tipo === 'porcentaje' || tipo === 'suma_validada') return this.EMOJI.numero;
+      if (tipo === 'correo' || /correo|email/.test(etiqueta)) return this.EMOJI.correo;
+      if (tipo === 'telefono' || tipo === 'telefono_ve' || /telefono|celular|\bmovil\b/.test(etiqueta)) return this.EMOJI.telefono;
+      if (tipo === 'documento_identidad' || /cedula|\bdocumentos?\s+(?:de\s+)?identidad\b/.test(etiqueta)) return this.EMOJI.documento;
+      if (/direccion/.test(etiqueta)) return this.EMOJI.direccion;
+      return this.EMOJI.pin;
+    },
+
+    lineasValor: function (valor) {
+      const lineas = String(valor == null ? '' : valor)
+        .split(/\r?\n/)
+        .map(linea => linea.replace(/[\t ]+$/, ''));
+      while (lineas.length && !lineas[0].trim()) lineas.shift();
+      while (lineas.length && !lineas[lineas.length - 1].trim()) lineas.pop();
+      return lineas;
+    },
+
+    tieneSubtotales: function (lineas) {
+      return lineas.slice(1).some(linea =>
+        /^\s*(?:[-*•]\s*)?[^:\n]+:\s*\d+(?:[.,]\d+)?\s*$/.test(linea));
+    },
+
+    valorFicha: function (valor) {
+      const lineas = this.lineasValor(valor);
+      if (!lineas.length) return '';
+      if (!this.tieneSubtotales(lineas)) return lineas.join('\n');
+      return [lineas[0]]
+        .concat(lineas.slice(1)
+          .filter(linea => !!linea.trim())
+          .map(linea => '* ' + linea.replace(/^\s*(?:[-*•]\s*)/, '')))
+        .join('\n');
+    },
+
+    primeraLineaFicha: function (valorListo) {
+      const salto = valorListo.indexOf('\n');
+      return salto === -1 ? valorListo : valorListo.slice(0, salto);
+    },
+
+    restoFicha: function (valorListo) {
+      const salto = valorListo.indexOf('\n');
+      return salto === -1 ? '' : valorListo.slice(salto + 1);
+    },
+
+    lineaFicha: function (campo, valor, incluirVacio) {
+      const etiqueta = this.etiquetaCampo(campo);
+      if (!etiqueta) return '';
+      const valorListo = this.valorFicha(valor) || (incluirVacio ? this.FICHA_VACIO : '');
+      if (!valorListo) return '';
+
+      const emoji = this.emojiCampo(campo);
+      const esPregunta = this.esPregunta(campo);
+      const rotulo = esPregunta ? etiqueta : (/:\s*$/.test(etiqueta) ? etiqueta : etiqueta + ':');
+      const primera = this.primeraLineaFicha(valorListo);
+      const resto = this.restoFicha(valorListo);
+
+      if (esPregunta) {
+        const respuesta = valorListo.replace(/^\*\s*/gm, '').replace(/\n/g, '\n- ');
+        return emoji + ' ' + rotulo + '\n- ' + respuesta + '\n';
+      }
+
+      const inline = emoji === this.EMOJI.numero || /^\d+(?:[.,]\d+)?\s*$/.test(primera);
+
+      if (inline) {
+        return emoji + ' ' + rotulo + ' ' + primera + '\n' +
+          (resto ? resto + '\n' : '');
+      }
+      return emoji + ' ' + rotulo + '\n' + valorListo + '\n';
+    },
+
+    toast: function (mensaje, tipo) {
+      if (typeof showToast === 'function') { showToast(mensaje, tipo || 'info'); return; }
+      console.log('[Convocatoria] ' + mensaje);
+      alert(mensaje);
+    },
+
+    rpc: function (fn, args, ok, error) {
+      const runner = google.script.run
+        .withSuccessHandler(ok || function () {})
+        .withFailureHandler(error || function (e) {
+          ConvocatoriasUI.toast('Error de conexión: ' + (e && e.message ? e.message : e), 'error');
+        });
+      runner[fn].apply(runner, args || []);
+    },
+
+    $: function (id) { return document.getElementById(id); },
+
+    filtros: function () {
+      return {
+        estado: (this.$('conv-f-estado') || {}).value || '',
+        municipio: (this.$('conv-f-municipio') || {}).value || '',
+        estatus: (this.$('conv-f-estatus') || {}).value || '',
+        texto: (this.$('conv-f-texto') || {}).value || '',
+        soloCompletas: this.esAdmin() && ((this.$('conv-f-completas') || {}).value || '') === 'si'
+      };
+    },
+
+    nombreCampana: function () { return (this.$('conv-select-campana') || {}).value || ''; },
+
+    /** TRUE para admin/analista; el backend confirma este valor en el contexto. */
+    esAdmin: function () {
+      if (this.ACTUAL && typeof this.ACTUAL.esAdmin === 'boolean') return this.ACTUAL.esAdmin;
+      // Usa el lector resiliente de JavaScript.html si está disponible; nunca
+      // accede a localStorage directamente para no romper la sesión al recargar.
+      let sesion = null;
+      if (typeof brianaSesionObtener === 'function') sesion = brianaSesionObtener();
+      const rol = ((typeof ROL !== 'undefined' && ROL) || (sesion && sesion.rol) || '').toString().toLowerCase();
+      return rol === 'admin' || rol === 'analista';
+    },
+
+    aplicarPermisos: function () {
+      const admin = this.esAdmin();
+
+      const acciones = this.$('conv-acciones-admin');
+      if (acciones) acciones.style.display = admin ? '' : 'none';
+
+      const colCompletas = this.$('conv-col-f-completas');
+      if (colCompletas) colCompletas.classList.toggle('d-none', !admin);
+      if (!admin) {
+        const filtroCompletas = this.$('conv-f-completas');
+        if (filtroCompletas) filtroCompletas.value = '';
+      }
+      const botonWs = this.$('conv-btn-enviar-personal');
+      if (botonWs) botonWs.style.display = admin ? '' : 'none';
+      const ayudaWs = this.$('conv-ficha-personal-ayuda');
+      if (ayudaWs) ayudaWs.style.display = admin ? '' : 'none';
+
+      ['conv-col-archivo', 'conv-col-subir'].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el) el.style.display = admin ? '' : 'none';
+      });
+
+      const colCampana = this.$('conv-col-campana');
+      if (colCampana) colCampana.className = admin ? 'col-md-5' : 'col-md-12';
+
+      const auditoria = this.$('conv-auditoria-card');
+      if (auditoria && !admin) auditoria.classList.add('d-none');
+    },
+
+    // -------------------------------------------------------------- bootstrap
+    installar: function () {
+      if (this.INSTALADO) return;
+      this.INSTALADO = true;
+
+      // 0) Los modales van al body: si quedan dentro de #vista-admin,
+      //    un operador ve el backdrop pero no el cuadro (ancestro display:none).
+      [
+        'conv-modal-gestion', 'conv-modal-consolidado', 'conv-modal-agenda',
+        'conv-modal-estadisticas', 'conv-modal-lote-ws'
+      ].forEach(function (id) {
+        const modal = document.getElementById(id);
+        if (modal && modal.parentElement !== document.body) document.body.appendChild(modal);
+      });
+      const modalGestion = this.$('conv-modal-gestion');
+      if (modalGestion) {
+        modalGestion.addEventListener('hidden.bs.modal', function () {
+          ConvocatoriasUI.liberarReserva();
+        });
+      }
+
+      // 1) El bloque HTML se mueve al contenedor nativo correspondiente.
+      this.ubicarSeccion(false);
+      this.aplicarPermisos();
+
+      // 2) Botón de navegación (no sustituye ningún botón existente).
+      const sidebar = this.$('sidebar-admin');
+      if (sidebar && !this.$('btn-nav-convocatoria')) {
+        const btn = document.createElement('button');
+        btn.id = 'btn-nav-convocatoria';
+        btn.className = 'nav-link-custom mt-2';
+        btn.setAttribute('onclick', 'ConvocatoriasUI.abrir()');
+        btn.innerHTML = '<i class="fas fa-users-line me-2"></i> Convocatorias';
+        sidebar.appendChild(btn);
+      }
+
+      // 3) Selector de modalidad inyectado en el editor nativo de campañas.
+      this.inyectarSelectorModalidad();
+
+      // 4) Adaptadores: only wrapper, lógica original intacta.
+      this.instalarAdaptadores();
+
+      // 5) Selects de estados por operador en la lista nativa de usuarios libres.
+      const listaUsuarios = this.$('contenedor-usuarios-checkboxes');
+      if (listaUsuarios && typeof MutationObserver !== 'undefined') {
+        const obs = new MutationObserver(function () { ConvocatoriasUI.inyectarEstadosUsuarios(); });
+        obs.observe(listaUsuarios, { childList: true, subtree: true });
+      }
+
+      // 6) Botón "Convocatoria" en la tabla administrativa de campañas.
+      const tabla = this.$('tabla-campanas-body');
+      if (tabla && typeof MutationObserver !== 'undefined') {
+        const obs2 = new MutationObserver(function () { ConvocatoriasUI.marcarCampanasTabla(); });
+        obs2.observe(tabla, { childList: true, subtree: true });
+      }
+
+      // 7) Agenda de reintentos: la ficha se actualiza al cambiar fecha/hora
+      //    y el aviso se refresca cada minuto sin recargar la página.
+      ['conv-fecha-convocatoria', 'conv-reintento-fecha', 'conv-reintento-hora'].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('change', function () { ConvocatoriasUI.actualizarFicha(); });
+        el.addEventListener('input', function () { ConvocatoriasUI.actualizarFicha(); });
+      });
+      clearInterval(this.AGENDA_TIMER);
+      this.AGENDA_TIMER = setInterval(function () { ConvocatoriasUI.cargarAgenda(); }, 60000);
+
+      // 8) Reportes estadísticos: cambiar la base recalcula el paquete visible.
+      const repBase = this.$('conv-rep-base');
+      if (repBase) repBase.addEventListener('change', function () {
+        ConvocatoriasUI.prepararEstadisticas();
+      });
+      const repSeccion = this.$('conv-rep-seccion');
+      if (repSeccion) repSeccion.addEventListener('change', function () {
+        ConvocatoriasUI.REPORTE_SECCION = this.value;
+        ConvocatoriasUI.renderizarSeccionReporte();
+      });
+
+      // 9) Toggle del menú lateral: aditivo, sin tocar la navegación nativa.
+      this.instalarToggleSidebar();
+    },
+
+    /* ---------------------------------------------------------- sidebar toggle */
+    instalarToggleSidebar: function () {
+      if (this.$('conv-btn-sidebar-toggle')) {
+        this.sincronizarToggleSidebar();
+        return;
+      }
+      const self = this;
+      const btn = document.createElement('button');
+      btn.id = 'conv-btn-sidebar-toggle';
+      btn.type = 'button';
+      btn.className = 'conv-sidebar-toggle d-none';
+      btn.setAttribute('onclick', 'ConvocatoriasUI.toggleSidebar()');
+      btn.title = 'Ocultar menú lateral';
+      btn.setAttribute('aria-label', 'Ocultar menú lateral');
+      btn.innerHTML = '<i class="fas fa-angles-left"></i>';
+      document.body.appendChild(btn);
+
+      ['home-page', 'sidebar-admin', 'sidebar-operador'].forEach(function (id) {
+        const el = self.$(id);
+        if (!el || typeof MutationObserver === 'undefined') return;
+        const obs = new MutationObserver(function () { self.sincronizarToggleSidebar(); });
+        obs.observe(el, { attributes: true, attributeFilter: ['style'] });
+      });
+      this.sincronizarToggleSidebar();
+    },
+
+    sidebarActiva: function () {
+      if (this.SIDEBAR_OCULTO) return this.$(this.SIDEBAR_ID) || null;
+      const admin = this.$('sidebar-admin');
+      const operador = this.$('sidebar-operador');
+      if (admin && admin.style.display === 'flex') return admin;
+      if (operador && operador.style.display === 'flex') return operador;
+      return null;
+    },
+
+    toggleSidebar: function () {
+      const main = document.querySelector('.main-content');
+      if (!this.SIDEBAR_OCULTO) {
+        const activo = this.sidebarActiva();
+        if (!activo) return;
+        this.SIDEBAR_ID = activo.id;
+        activo.style.display = 'none';
+        if (main) main.style.marginLeft = '0';
+        this.SIDEBAR_OCULTO = true;
+      } else {
+        const objetivo = this.$(this.SIDEBAR_ID) || this.sidebarActiva();
+        if (objetivo) objetivo.style.display = 'flex';
+        if (main) main.style.marginLeft = '';
+        this.SIDEBAR_OCULTO = false;
+        this.SIDEBAR_ID = '';
+      }
+      this.sincronizarToggleSidebar();
+    },
+
+    sincronizarToggleSidebar: function () {
+      const btn = this.$('conv-btn-sidebar-toggle');
+      if (!btn) return;
+
+      const admin = this.$('sidebar-admin');
+      const operador = this.$('sidebar-operador');
+      const adminVisible = !!(admin && admin.style.display === 'flex');
+      const opVisible = !!(operador && operador.style.display === 'flex');
+
+      // Si hubo un login nuevo después de ocultar, el estado se reinicia.
+      if (this.SIDEBAR_OCULTO && (adminVisible || opVisible)) {
+        this.SIDEBAR_OCULTO = false;
+        this.SIDEBAR_ID = '';
+        const main = document.querySelector('.main-content');
+        if (main) main.style.marginLeft = '';
+      }
+
+      const home = this.$('home-page');
+      const enHome = !!(home && home.style.display !== 'none');
+      const enPreview = /[?&]preview=/.test(window.location.search || '');
+      const objetivo = this.sidebarActiva();
+      const visible = enHome && !enPreview && !!objetivo;
+
+      btn.classList.toggle('d-none', !visible);
+      btn.innerHTML = this.SIDEBAR_OCULTO
+        ? '<i class="fas fa-angles-right"></i>'
+        : '<i class="fas fa-angles-left"></i>';
+      const titulo = this.SIDEBAR_OCULTO ? 'Mostrar menú lateral' : 'Ocultar menú lateral';
+      btn.title = titulo;
+      btn.setAttribute('aria-label', titulo);
+      document.body.classList.toggle('conv-sidebar-oculto', this.SIDEBAR_OCULTO);
+    },
+
+    ubicarSeccion: function (esOperador) {
+      const sec = this.$('seccion-convocatoria');
+      if (!sec) return;
+      const destino = this.$(esOperador ? 'vista-operador' : 'vista-admin');
+      if (destino && sec.parentElement !== destino) destino.appendChild(sec);
+      this.MODO_OPERADOR = !!esOperador;
+      const auditBtn = this.$('conv-btn-auditoria');
+      if (auditBtn) auditBtn.classList.toggle('d-none', esOperador);
+    },
+
+    inyectarSelectorModalidad: function () {
+      const ancla = this.$('campana-tipo-asignacion');
+      if (!ancla || this.$('conv-modalidad')) return;
+      const grupo = ancla.closest('.mb-3') || ancla.parentElement;
+      const panel = document.createElement('div');
+      panel.id = 'conv-modalidad-panel';
+      panel.className = 'mb-3';
+      panel.innerHTML =
+        '<label class="form-label small fw-bold mb-1">Modalidad de trabajo</label>' +
+        '<select class="form-select form-select-sm custom-form-control" id="conv-modalidad" onchange="ConvocatoriasUI.cambiarModalidad()">' +
+        '<option value="Tradicional">Modo Call Center Tradicional</option>' +
+        '<option value="Convocatoria">Modo Convocatoria / Directorio</option>' +
+        '</select>' +
+        '<div id="conv-estados-panel" style="display:none;">' +
+        '<div class="mt-2">' +
+        '<label class="form-label small fw-bold mb-1" for="conv-fecha-convocatoria-config">Fecha de la convocatoria</label>' +
+        '<input type="date" class="form-control form-control-sm custom-form-control" id="conv-fecha-convocatoria-config">' +
+        '<div class="small text-muted mt-1">Día en que se realiza la convocatoria. Aparece en la ficha y el operador puede ajustarlo en cada gestión.</div>' +
+        '</div>' +
+        '<div class="mt-2">' +
+        '<label class="form-label small fw-bold mb-1" for="conv-ws-personal">WhatsApp personal para reportes</label>' +
+        '<input type="tel" class="form-control form-control-sm custom-form-control" id="conv-ws-personal" placeholder="584121234567">' +
+        '<div class="small text-muted mt-1">Aquí se abrirán las fichas para reenviarlas una por una. El prefijo 58 se agrega automáticamente.</div>' +
+        '</div>' +
+        '<div class="small fw-bold mt-2 mb-1">Estados que atiende la campaña</div>' +
+        '<div id="conv-estados" class="d-flex flex-wrap gap-2"></div>' +
+        '<div class="mt-3">' +
+        '<div class="d-flex justify-content-between align-items-center">' +
+        '<div class="small fw-bold mb-1">KPIs del formulario</div>' +
+        '<button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" onclick="ConvocatoriasUI.cargarCamposSuma(true)">' +
+        '<i class="fas fa-rotate me-1"></i>Refrescar</button></div>' +
+        '<div id="conv-kpis-config" class="border rounded p-2 bg-white">' +
+        '<div class="small text-muted">Selecciona los campos que quieres medir y establece su meta.</div>' +
+        '</div>' +
+        '<select class="d-none" id="campo-suma-config"><option value="">Automático</option></select>' +
+        '</div>' +
+        '<div class="mt-3">' +
+        '<div class="small fw-bold mb-1">Contactos efectivos</div>' +
+        '<div id="conv-estados-efectivos" class="border rounded p-2 bg-white">' +
+        '<div class="small text-muted">Selecciona las opciones de "ESTADO DE LA LLAMADA" que significan contacto positivo. Se marcan automáticamente las que ya son efectivas.</div>' +
+        '</div>' +
+        '</div>' +
+        '<div class="mt-3">' +
+        '<div class="small fw-bold mb-1">Campos de información completa</div>' +
+        '<div id="conv-info-completa-campos" class="border rounded p-2 bg-white">' +
+        '<div class="small text-muted">Se marcan automáticamente los campos de la sección "EXITOSA" (o los obligatorios si no existe). Solo cuentan como "con info completa" las gestiones exitosas que tienen todos estos campos llenos.</div>' +
+        '</div>' +
+        '</div>' +
+        '<div class="mt-3">' +
+        '<div class="small fw-bold mb-1">Política de reintento por opción</div>' +
+        '<div id="conv-reintento-opciones" class="border rounded p-2 bg-white">' +
+        '<div class="small text-muted">Decide, opción por opción, si se vuelve a llamar o si el registro se cierra definitivamente. Aplica a "ESTADO DE LA LLAMADA" y "ESTADO DE LA LLAMADA ESPECÍFICO".</div>' +
+        '</div>' +
+        '</div>' +
+        '<div class="small text-muted mt-2">Opcionalmente asigna estados por operador en "Accesos de Operadores".</div>' +
+        '</div>';
+      if (grupo && grupo.parentElement) grupo.parentElement.insertBefore(panel, grupo.nextSibling);
+      this.poblarEstados();
+      const formSel = this.$('campana-form-id');
+      if (formSel) formSel.addEventListener('change', function () { ConvocatoriasUI.cargarCamposSuma(); });
+      // Prefill al editar una campaña ya configurada.
+      setInterval(function () { ConvocatoriasUI.sincronizarEditor(); }, 700);
+    },
+
+    estadosLocales: function () {
+      const arr = [];
+      const agregar = function (valor) {
+        const v = (valor == null ? '' : valor.toString()).trim();
+        if (v && arr.indexOf(v) === -1) arr.push(v);
+      };
+      (window.ESTADOS_DATA || []).forEach(function (fila) { agregar(fila && fila[0]); });
+      const fuentes = window.FUENTES_DATOS || {};
+      Object.keys(fuentes).forEach(function (pestana) {
+        if (!/estad|estatus/i.test(pestana)) return;
+        (fuentes[pestana] || []).forEach(function (fila) { agregar(fila && fila[0]); });
+      });
+      return arr;
+    },
+
+    cargarEstadosDisponibles: function () {
+      const nombre = (this.$('campana-nombre') || {}).value || '';
+      const clave = nombre || '__global__';
+      if (this.ESTADOS_CARGADOS_PARA === clave) return;
+      this.ESTADOS_CARGADOS_PARA = clave;
+      const self = this;
+      this.rpc('convocarObtenerEstadosDisponibles', [nombre], function (res) {
+        if (self.ESTADOS_CARGADOS_PARA !== clave) return;
+        self.ESTADOS_DISPONIBLES = (res && res.estados) || [];
+        self.poblarEstados();
+      }, function () {
+        if (self.ESTADOS_CARGADOS_PARA !== clave) return;
+        self.ESTADOS_DISPONIBLES = [];
+      });
+    },
+
+    poblarEstados: function () {
+      const cont = this.$('conv-estados');
+      if (!cont) return;
+      const self = this;
+      this.cargarEstadosDisponibles();
+
+      const seleccionados = Array.prototype.map.call(
+        cont.querySelectorAll('.conv-estado-check:checked'),
+        function (c) { return c.value; }
+      );
+      const anteriores = Array.prototype.map.call(
+        cont.querySelectorAll('.conv-estado-check'),
+        function (c) { return c.value; }
+      );
+      const nombres = [];
+      const agregar = function (valor) {
+        const v = (valor == null ? '' : valor.toString()).trim();
+        if (v && nombres.indexOf(v) === -1) nombres.push(v);
+      };
+      anteriores.forEach(agregar);
+      this.ESTADOS_DISPONIBLES.forEach(agregar);
+      this.estadosLocales().forEach(agregar);
+      if (!nombres.length) nombres.push('TODOS');
+
+      cont.innerHTML = nombres.map(function (n) {
+        const marcado = seleccionados.indexOf(n) !== -1 ? ' checked' : '';
+        return '<label class="badge bg-white text-dark border" style="font-size:0.7rem;cursor:pointer;">' +
+          '<input type="checkbox" class="conv-estado-check" value="' + ConvocatoriasUI.esc(n) + '"' + marcado + '> ' +
+          ConvocatoriasUI.esc(n) + '</label>';
+      }).join('');
+
+      cont.onchange = function () { self.refrescarEstadosUsuarios(); };
+      this.refrescarEstadosUsuarios();
+    },
+
+    cambiarModalidad: function () {
+      const sel = this.$('conv-modalidad');
+      const panel = this.$('conv-estados-panel');
+      if (!sel || !panel) return;
+      panel.style.display = sel.value === 'Convocatoria' ? 'block' : 'none';
+      if (sel.value === 'Convocatoria') {
+        this.poblarEstados();
+        this.cargarCamposSuma();
+      }
+    },
+
+    capturarConfigKPIs: function () {
+      const cont = this.$('conv-kpis-config');
+      if (!cont) return;
+      cont.querySelectorAll('.conv-kpi-config-row').forEach(function (row) {
+        const campo = row.dataset.campo || '';
+        if (!campo) return;
+        const chk = row.querySelector('.conv-kpi-activo');
+        if (!chk || !chk.checked) {
+          delete ConvocatoriasUI.KPI_CONFIG[campo];
+          return;
+        }
+        const tipo = row.querySelector('.conv-kpi-tipo');
+        const meta = row.querySelector('.conv-kpi-meta');
+        ConvocatoriasUI.KPI_CONFIG[campo] = {
+          activo: true,
+          tipo: tipo ? tipo.value : 'suma',
+          meta: meta ? (parseFloat(meta.value) || 0) : 0
+        };
+      });
+    },
+
+    cargarCamposSuma: function (forzar) {
+      const formNombre = (this.$('campana-form-id') || {}).value || '';
+      const select = this.$('campo-suma-config');
+      const cont = this.$('conv-kpis-config');
+      if (!formNombre || (!select && !cont)) return;
+      if (!forzar && this.KPI_FORM_ACTUAL === formNombre && cont &&
+          cont.querySelector('.conv-kpi-config-row')) return;
+
+      this.capturarConfigKPIs();
+      const self = this;
+      this.rpc('convocarObtenerFormularios', [], function (forms) {
+        const form = (forms || []).find(function (f) { return f.nombre === formNombre; });
+        if (!form) return;
+        self.KPI_FORM_ACTUAL = formNombre;
+
+        if (select) {
+          const actual = select.value;
+          select.innerHTML = '<option value="">Automático</option>' + (form.campos || [])
+            .filter(function (c) { return c.tipo === 'numerico' || c.tipo === 'porcentaje' || c.tipo === 'suma_validada' || c.sumable === true; })
+            .map(function (c) { return '<option value="' + self.esc(c.label) + '">' + self.esc(c.label) + '</option>'; })
+            .join('');
+          select.value = actual;
+        }
+        self.poblarConfigKPIs(form);
+        self.poblarEstadosEfectivos(form);
+        self.poblarCamposInfoCompleta(form);
+        self.poblarPoliticaReintento(form);
+      });
+    },
+
+    poblarConfigKPIs: function (form) {
+      const cont = this.$('conv-kpis-config');
+      if (!cont) return;
+      const campos = (form && form.campos || []).filter(function (c) {
+        return c && c.label && c.tipo !== 'guion';
+      });
+      if (!campos.length) {
+        cont.innerHTML = '<div class="small text-muted">El formulario asignado no tiene campos configurados.</div>';
+        return;
+      }
+      const self = this;
+      cont.innerHTML = campos.map(function (c) {
+        const etiqueta = String(c.label);
+        const id = 'kpiact_' + self.idSeguro(etiqueta);
+        const porDefecto = (['numerico', 'porcentaje', 'suma_validada'].indexOf(c.tipo) !== -1 || c.sumable === true)
+          ? 'suma' : 'conteo';
+        return '<div class="conv-kpi-config-row d-flex align-items-center gap-2 mb-1" data-campo="' + self.esc(etiqueta) + '">' +
+          '<div class="form-check mb-0">' +
+          '<input class="form-check-input conv-kpi-activo" type="checkbox" id="' + id + '">' +
+          '</div>' +
+          '<label class="small flex-grow-1 text-truncate mb-0" for="' + id + '" title="' + self.esc(etiqueta) + '">' +
+          self.esc(etiqueta) + '</label>' +
+          '<select class="form-select form-select-sm conv-kpi-tipo" style="width:88px;">' +
+          '<option value="suma"' + (porDefecto === 'suma' ? ' selected' : '') + '>Suma</option>' +
+          '<option value="conteo"' + (porDefecto === 'conteo' ? ' selected' : '') + '>Conteo</option>' +
+          '</select>' +
+          '<input type="number" min="0" step="1" class="form-control form-control-sm conv-kpi-meta" style="width:88px;" placeholder="Meta">' +
+          '</div>';
+      }).join('');
+      this.aplicarConfigKPIs();
+    },
+
+    aplicarConfigKPIs: function () {
+      const cont = this.$('conv-kpis-config');
+      if (!cont) return;
+      const self = this;
+      cont.querySelectorAll('.conv-kpi-config-row').forEach(function (row) {
+        const cfg = self.KPI_CONFIG[row.dataset.campo || ''];
+        if (!cfg) return;
+        const chk = row.querySelector('.conv-kpi-activo');
+        const tipo = row.querySelector('.conv-kpi-tipo');
+        const meta = row.querySelector('.conv-kpi-meta');
+        if (chk) chk.checked = true;
+        if (tipo && cfg.tipo) tipo.value = cfg.tipo;
+        if (meta && cfg.meta) meta.value = cfg.meta;
+      });
+    },
+
+    obtenerConfigKPIs: function () {
+      const cont = this.$('conv-kpis-config');
+      const arr = [];
+      if (!cont) return arr;
+      cont.querySelectorAll('.conv-kpi-config-row').forEach(function (row) {
+        const chk = row.querySelector('.conv-kpi-activo');
+        if (!chk || !chk.checked) return;
+        const tipo = row.querySelector('.conv-kpi-tipo');
+        const meta = row.querySelector('.conv-kpi-meta');
+        arr.push({
+          campo: row.dataset.campo || '',
+          tipo: tipo ? tipo.value : 'suma',
+          meta: meta ? Math.max(0, parseFloat(meta.value) || 0) : 0
+        });
+      });
+      return arr;
+    },
+
+    poblarEstadosEfectivos: function (form) {
+      const cont = this.$('conv-estados-efectivos');
+      if (!cont) return;
+      const campos = (form && form.campos) || [];
+      const opciones = [];
+      // Prioridad absoluta al campo principal; el "...ESPECÍFICO" solo se
+      // usa si no existe un campo principal con opciones.
+      const principales = campos.filter(function (c) {
+        return c && ConvocatoriasUI.esCampoEstadoLlamadaPrincipal(c.label || c.nombre);
+      });
+      const usar = principales.length ? principales : campos.filter(function (c) {
+        return c && ConvocatoriasUI.esEtiquetaEstadoLlamada(c.label || c.nombre);
+      });
+      usar.forEach(function (c) {
+        ConvocatoriasUI.opcionesDeCampo(c).forEach(function (v) {
+          if (v && opciones.indexOf(v) === -1) opciones.push(v);
+        });
+      });
+      if (!opciones.length) {
+        cont.innerHTML = '<div class="small text-muted">No se encontraron opciones configuradas para "ESTADO DE LA LLAMADA". Se usará detección automática.</div>';
+        return;
+      }
+      const self = this;
+      cont.innerHTML = '<div class="small text-muted mb-2">' +
+        'Marca las opciones donde la persona contestó y entregó información útil. ' +
+        'Las opciones positivas y "Pendiente" se marcan solas; puedes ajustarlas. ' +
+        '"Pendiente" conserva su estatus; el reintento se decide en "Política de reintento por opción".' +
+        '</div>' + opciones.map(function (op) {
+          const valor = String(op == null ? '' : op).trim();
+          if (!valor) return '';
+          const id = 'efectivo_' + self.idSeguro(valor);
+          const estatus = self.estatusCanonico(valor);
+          const cls = estatus === 'Exitosa' ? 'bg-success' :
+            estatus === 'Fallida' ? 'bg-danger' : 'bg-warning text-dark';
+          return '<div class="d-flex align-items-center justify-content-between gap-2 mb-1">' +
+            '<div class="form-check mb-0">' +
+            '<input class="form-check-input conv-estado-efectivo" type="checkbox" id="' + id + '" data-valor="' + self.esc(valor) + '">' +
+            '<label class="form-check-label small" for="' + id + '">' + self.esc(valor) + '</label>' +
+            '</div>' +
+            '<span class="badge ' + cls + '">' + self.esc(estatus || 'Pendiente') + '</span>' +
+            '</div>';
+        }).join('');
+      this.aplicarConfigEstadosEfectivos();
+    },
+
+    aplicarConfigEstadosEfectivos: function () {
+      const cont = this.$('conv-estados-efectivos');
+      if (!cont) return;
+      const self = this;
+      cont.querySelectorAll('.conv-estado-efectivo').forEach(function (chk) {
+        const valor = chk.dataset.valor || '';
+        chk.checked = (self.ESTADOS_EFECTIVOS || []).some(function (v) {
+          return self.normLimpia(v) === self.normLimpia(valor);
+        }) || self.esOpcionContactoEfectivo(valor);
+      });
+    },
+
+    obtenerEstadosEfectivos: function () {
+      const cont = this.$('conv-estados-efectivos');
+      if (!cont) return [];
+      return Array.prototype.map.call(
+        cont.querySelectorAll('.conv-estado-efectivo:checked'),
+        function (c) { return c.dataset.valor || ''; }
+      ).filter(Boolean);
+    },
+
+    // -------------------------------------------------- política de reintento
+    claveOpcion: function (valor) {
+      return this.normLimpia(valor).replace(/[^a-z0-9]/g, '');
+    },
+
+    esOpcionDefinitiva: function (valor) {
+      const v = this.normLimpia(valor);
+      if (!v) return false;
+      return /ya\s+no\s+es\s+responsable|no\s+es\s+(el\s+)?responsable|renunc|no\s+asignad|numero\s+(no\s+asignad|suspendid|equivocad|inactiv|no\s+existe)|suspendid|equivocad|alcalde|definitiv|cierr(e|ado)|bloquead|bloqueo|rechazad|rechazo|abandon|se\s+niega|niega|negativ|desinteres|no\s+(?:estar\s+)?interesad|no\s+interes/.test(v);
+    },
+
+    esOpcionReintentable: function (valor) {
+      const v = this.normLimpia(valor);
+      if (!v) return false;
+      return /no\s+contesta|sin\s+cobertura|buzon|comunicacion\s+deficiente|no\s+(se\s+)?encuentra\s+disponible|sin\s+respuesta|no\s+posee\s+informacion|pendiente|por\s+confirmar|reintentar/.test(v);
+    },
+
+    /** true = cierre definitivo; la decisión del admin gana sobre la detección. */
+    opcionRequiereCierre: function (valor) {
+      const clave = this.claveOpcion(valor);
+      if (!clave) return false;
+      const mapa = this.REINTENTO_POR_OPCION || {};
+      if (Object.prototype.hasOwnProperty.call(mapa, clave)) {
+        if (mapa[clave] === 'no') return true;
+        if (mapa[clave] === 'si') return false;
+      }
+      return this.esOpcionDefinitiva(valor);
+    },
+
+    /** Valores de todos los campos de estado/estatus de llamada. */
+    valoresEstadoLlamada: function (datos) {
+      const valores = [];
+      Object.keys(datos || {}).forEach(function (k) {
+        if (!ConvocatoriasUI.esEtiquetaEstadoLlamada(k)) return;
+        const valor = datos[k] == null ? '' : String(datos[k]).trim();
+        if (valor && valores.indexOf(valor) === -1) valores.push(valor);
+      });
+      return valores;
+    },
+
+    cierreDefinitivoDesdeValores: function (datos) {
+      return this.valoresEstadoLlamada(datos).some(function (v) {
+        return ConvocatoriasUI.opcionRequiereCierre(v);
+      });
+    },
+
+    /** Opciones de ambos campos para el panel de política. */
+    opcionesReintento: function (form) {
+      const opciones = [];
+      ((form && form.campos) || []).forEach(function (c) {
+        if (!c || !ConvocatoriasUI.esEtiquetaEstadoLlamada(c.label || c.nombre)) return;
+        ConvocatoriasUI.opcionesDeCampo(c).forEach(function (v) {
+          if (v && opciones.indexOf(v) === -1) opciones.push(v);
+        });
+      });
+      return opciones;
+    },
+
+    poblarPoliticaReintento: function (form) {
+      const cont = this.$('conv-reintento-opciones');
+      if (!cont) return;
+      const opciones = this.opcionesReintento(form);
+      if (!opciones.length) {
+        cont.innerHTML = '<div class="small text-muted">No se encontraron opciones de estado de llamada. Se usará detección automática.</div>';
+        return;
+      }
+      const self = this;
+      cont.innerHTML = '<div class="small text-muted mb-2">' +
+        '<b>Automático</b> usa el texto de la opción: definitivas (responsable renunciado, número no asignado/suspendido/equivocado, alcalde, negativas) cierran; ' +
+        'temporales (no contesta, sin cobertura, buzón de voz, comunicación deficiente) se reintentan. ' +
+        'Puedes forzar cualquier decisión.' +
+        '</div>' + opciones.map(function (op) {
+          const valor = String(op == null ? '' : op).trim();
+          if (!valor) return '';
+          const clave = self.claveOpcion(valor);
+          const pred = self.esOpcionDefinitiva(valor) ? 'no'
+            : (self.esOpcionReintentable(valor) ? 'si' : '');
+          const id = 'reintento_' + self.idSeguro(valor);
+          const sugerencia = pred === 'no' ? 'Cerrar' : (pred === 'si' ? 'Reintentar' : 'Según estatus');
+          return '<div class="d-flex align-items-center gap-2 mb-1">' +
+            '<label class="small flex-grow-1 mb-0" for="' + id + '" title="' + self.esc(valor) + '">' +
+            self.esc(valor) + '</label>' +
+            '<span class="small text-muted" style="width:88px;text-align:right;">' + self.esc(sugerencia) + '</span>' +
+            '<select class="form-select form-select-sm conv-reintento-opcion" id="' + id + '" data-clave="' + self.esc(clave) + '" style="width:120px;">' +
+            '<option value="">Automático</option>' +
+            '<option value="si">Sí volver a llamar</option>' +
+            '<option value="no">No, cerrar</option>' +
+            '</select>' +
+            '</div>';
+        }).join('');
+      this.aplicarConfigReintento();
+    },
+
+    aplicarConfigReintento: function () {
+      const cont = this.$('conv-reintento-opciones');
+      if (!cont) return;
+      const mapa = this.REINTENTO_POR_OPCION || {};
+      cont.querySelectorAll('.conv-reintento-opcion').forEach(function (sel) {
+        const clave = sel.dataset.clave || '';
+        sel.value = Object.prototype.hasOwnProperty.call(mapa, clave) ? mapa[clave] : '';
+      });
+    },
+
+    obtenerConfigReintento: function () {
+      const cont = this.$('conv-reintento-opciones');
+      const mapa = {};
+      if (!cont) return mapa;
+      cont.querySelectorAll('.conv-reintento-opcion').forEach(function (sel) {
+        const clave = sel.dataset.clave || '';
+        if (clave && sel.value) mapa[clave] = sel.value;
+      });
+      return mapa;
+    },
+
+    // ---------------------------------------------- campos de info completa
+    esSeccionExitosa: function (nombre) {
+      return /exitosa|exitoso|exito|confirmada|confirmado/.test(this.normLimpia(nombre));
+    },
+
+    camposInfoCompleta: function (form) {
+      const campos = (form && form.campos) || [];
+      const secciones = (form && form.secciones) || [];
+      const visibles = campos.filter(function (c) {
+        return c && c.label && c.tipo !== 'guion' && !ConvocatoriasUI.esCampoInterno(c, secciones);
+      });
+      const ids = {};
+      secciones.forEach(function (s) {
+        if (s && ConvocatoriasUI.esSeccionExitosa(s.nombre || s.label || '')) ids[s.id] = true;
+      });
+      const deSeccion = visibles.filter(function (c) { return c.seccion && ids[c.seccion]; })
+        .map(function (c) { return String(c.label); });
+      if (deSeccion.length) return deSeccion;
+      return visibles.filter(function (c) {
+        return c.obligatorio === true || c.obligatorio === 'true';
+      }).map(function (c) { return String(c.label); });
+    },
+
+    poblarCamposInfoCompleta: function (form) {
+      const cont = this.$('conv-info-completa-campos');
+      if (!cont) return;
+      const campos = (form && form.campos) || [];
+      const secciones = (form && form.secciones) || [];
+      const visibles = campos.filter(function (c) {
+        return c && c.label && c.tipo !== 'guion' && !ConvocatoriasUI.esCampoInterno(c, secciones);
+      });
+      if (!visibles.length) {
+        cont.innerHTML = '<div class="small text-muted">El formulario asignado no tiene campos configurados.</div>';
+        return;
+      }
+      const auto = this.camposInfoCompleta(form);
+      const configurados = Array.isArray(this.CAMPOS_INFO_COMPLETA)
+        ? this.CAMPOS_INFO_COMPLETA : auto;
+      const self = this;
+      const mismo = function (a, b) { return self.normLimpia(a) === self.normLimpia(b); };
+      cont.innerHTML = visibles.map(function (c) {
+        const etiqueta = String(c.label);
+        const id = 'infocomp_' + self.idSeguro(etiqueta);
+        const checked = configurados.some(function (v) { return mismo(v, etiqueta); });
+        const sugerido = auto.some(function (v) { return mismo(v, etiqueta); });
+        return '<div class="form-check mb-1">' +
+          '<input class="form-check-input conv-info-completa" type="checkbox" id="' + id + '" data-label="' + self.esc(etiqueta) + '"' + (checked ? ' checked' : '') + '>' +
+          '<label class="form-check-label small" for="' + id + '">' + self.esc(etiqueta) +
+          (sugerido ? ' <span class="badge bg-light text-dark">EXITOSA</span>' : '') +
+          '</label></div>';
+      }).join('');
+    },
+
+    aplicarConfigCamposInfoCompleta: function () {
+      const cont = this.$('conv-info-completa-campos');
+      if (!cont || !Array.isArray(this.CAMPOS_INFO_COMPLETA)) return;
+      const self = this;
+      cont.querySelectorAll('.conv-info-completa').forEach(function (chk) {
+        chk.checked = self.CAMPOS_INFO_COMPLETA.some(function (v) {
+          return self.normLimpia(v) === self.normLimpia(chk.dataset.label);
+        });
+      });
+    },
+
+    obtenerCamposInfoCompleta: function () {
+      const cont = this.$('conv-info-completa-campos');
+      if (!cont) return null;
+      return Array.prototype.map.call(
+        cont.querySelectorAll('.conv-info-completa:checked'),
+        function (c) { return c.dataset.label || ''; }
+      ).filter(Boolean);
+    },
+
+    opcionesEstados: function () {
+      const arr = Array.prototype.map.call(
+        document.querySelectorAll('.conv-estado-check:checked'),
+        function (c) { return c.value; }
+      );
+      if (!arr.length) {
+        (this.ESTADOS_DISPONIBLES.length ? this.ESTADOS_DISPONIBLES : this.estadosLocales())
+          .forEach(function (v) {
+            if (v && arr.indexOf(v) === -1) arr.push(v);
+          });
+      }
+      return arr;
+    },
+
+    refrescarEstadosUsuarios: function () {
+      this.inyectarEstadosUsuarios();
+    },
+
+    inyectarEstadosUsuarios: function () {
+      const cont = this.$('contenedor-usuarios-checkboxes');
+      if (!cont || !this.$('conv-modalidad') || this.$('conv-modalidad').value !== 'Convocatoria') return;
+      const estados = this.opcionesEstados();
+      const firma = estados.join('|');
+      const opciones = '<option value="TODOS">TODOS</option>' + estados.map(function (e) {
+        return '<option value="' + ConvocatoriasUI.esc(e) + '">' + ConvocatoriasUI.esc(e) + '</option>';
+      }).join('');
+
+      Array.prototype.forEach.call(cont.querySelectorAll('.usuario-item'), function (item) {
+        const chk = item.querySelector('.user-checkbox');
+        if (!chk) return;
+        let sel = item.querySelector('.conv-user-estados');
+        if (sel && sel.dataset.firma === firma) return;
+
+        const previos = sel
+          ? Array.prototype.map.call(sel.selectedOptions, function (o) { return o.value; })
+          : [];
+        if (!sel) {
+          const wrap = document.createElement('div');
+          wrap.className = 'conv-user-row';
+          wrap.innerHTML = '<span class="conv-user-nombre">' + ConvocatoriasUI.esc(chk.value) + '</span>' +
+            '<select multiple class="form-select conv-user-estados" data-user="' + ConvocatoriasUI.esc(chk.value) + '"></select>';
+          item.appendChild(wrap);
+          sel = item.querySelector('.conv-user-estados');
+        }
+        sel.innerHTML = opciones;
+        sel.dataset.firma = firma;
+        previos.forEach(function (valor) {
+          Array.prototype.forEach.call(sel.options, function (o) {
+            if (o.value === valor) o.selected = true;
+          });
+        });
+      });
+    },
+
+    sincronizarEditor: function () {
+      const nombre = (this.$('campana-nombre') || {}).value || '';
+      const sel = this.$('conv-modalidad');
+      if (!nombre || !sel) return;
+
+      // Briana llena 'campana-form-id' de forma asíncrona con innerHTML, lo
+      // cual NO dispara 'change'. Vigilamos su valor en cada sondeo para
+      // repoblar el panel aunque 'sincronizarEditor' ya haya corrido.
+      const formSelActual = (this.$('campana-form-id') || {}).value || '';
+      if (formSelActual !== this._formSelVisto) {
+        this._formSelVisto = formSelActual;
+        if (sel.value === 'Convocatoria' && formSelActual) {
+          this.cargarCamposSuma(true);
+        }
+      }
+
+      if (this._editorNombre === nombre) return;
+      this._editorNombre = nombre;
+      this.CAMPOS_INFO_COMPLETA = null;
+      // Al cambiar de campaña se recargan también los estados de su directorio.
+      this.cargarEstadosDisponibles();
+      const self = this;
+      this.rpc('convocarObtenerMeta', [nombre], function (meta) {
+        if (!meta) { sel.value = 'Tradicional'; self.cambiarModalidad(); return; }
+        sel.value = 'Convocatoria';
+        self.cambiarModalidad();
+        // Forzar repoblado: en modo edición el select de formulario puede
+        // haberse llenado antes de que corriese este callback.
+        self.cargarCamposSuma(true);
+        const fechaConf = self.$('conv-fecha-convocatoria-config');
+        if (fechaConf) {
+          fechaConf.value = meta.fechaConvocatoria ||
+            ((self.$('campana-fecha') || {}).value || self.fechaLocalISO(new Date()));
+        }
+        const wsConf = self.$('conv-ws-personal');
+        if (wsConf) wsConf.value = meta.wsPersonal || '';
+        (meta.estados || []).forEach(function (nombreEstado) {
+          const chk = document.querySelector('.conv-estado-check[value="' + self.cssEsc(nombreEstado) + '"]');
+          if (chk) chk.checked = true;
+        });
+        self.refrescarEstadosUsuarios();
+        Object.keys(meta.estadosPorOperador || {}).forEach(function (user) {
+          const s = document.querySelector('.conv-user-estados[data-user="' + self.cssEsc(user) + '"]');
+          if (!s) return;
+          (meta.estadosPorOperador[user] || []).forEach(function (v) {
+            Array.prototype.forEach.call(s.options, function (o) { if (o.value === v) o.selected = true; });
+          });
+        });
+        self.ESTADOS_EFECTIVOS = Array.isArray(meta.estadosEfectivos)
+          ? meta.estadosEfectivos.slice()
+          : null;
+        self.aplicarConfigEstadosEfectivos();
+        self.REINTENTO_POR_OPCION = (meta.reintentoPorOpcion &&
+          typeof meta.reintentoPorOpcion === 'object')
+          ? JSON.parse(JSON.stringify(meta.reintentoPorOpcion))
+          : {};
+        self.aplicarConfigReintento();
+        self.CAMPOS_INFO_COMPLETA = Array.isArray(meta.camposInfoCompleta)
+          ? meta.camposInfoCompleta.slice()
+          : null;
+        self.aplicarConfigCamposInfoCompleta();
+        self.KPI_CONFIG = {};
+        (meta.kpis || []).forEach(function (k) {
+          if (!k || !k.campo) return;
+          self.KPI_CONFIG[k.campo] = {
+            activo: true,
+            tipo: k.tipo || 'suma',
+            meta: k.meta || 0
+          };
+        });
+        self.aplicarConfigKPIs();
+        if (self.$('campo-suma-config')) self.$('campo-suma-config').value = meta.campoSuma || '';
+      }, function () { /* sin meta: modo tradicional */ });
+    },
+
+    instalarAdaptadores: function () {
+      const self = this;
+
+      // Guardar campaña: añade la configuración convocatoria SIN tocar el guardado nativo.
+      const procesarOriginal = window.procesarCampana;
+      if (procesarOriginal && !procesarOriginal.__conv) {
+        window.procesarCampana = function () {
+          const modalidad = (self.$('conv-modalidad') || {}).value || 'Tradicional';
+          const formNombre = (self.$('campana-form-id') || {}).value || '';
+          const nombre = (self.$('campana-nombre') || {}).value || '';
+          if (modalidad === 'Convocatoria' && !formNombre) {
+            self.toast('El modo Convocatoria requiere un formulario de Briana asignado.', 'error');
+            return;
+          }
+          procesarOriginal.apply(this, arguments);
+          if (modalidad !== 'Convocatoria' || !nombre) return;
+
+          const estadosPorOperador = {};
+          document.querySelectorAll('.conv-user-estados').forEach(function (s) {
+            const vals = Array.prototype.map.call(s.selectedOptions, function (o) { return o.value; });
+            if (vals.length) estadosPorOperador[s.dataset.user] = vals.indexOf('TODOS') !== -1 ? ['TODOS'] : vals;
+          });
+          const kpisConfig = self.obtenerConfigKPIs();
+          const kpiSuma = kpisConfig.find(function (k) { return k.tipo === 'suma'; });
+          const metaGlobal = parseFloat((self.$('campana-meta') || {}).value) || 0;
+          self.rpc('convocarConfigurarCampana', [{
+            nombre: nombre,
+            modalidad: modalidad,
+            formNombre: formNombre,
+            estados: self.opcionesEstados(),
+            estadosPorOperador: estadosPorOperador,
+            estadosEfectivos: self.obtenerEstadosEfectivos(),
+            reintentoPorOpcion: self.obtenerConfigReintento(),
+            camposInfoCompleta: self.obtenerCamposInfoCompleta(),
+            kpis: kpisConfig,
+            campoSuma: kpiSuma ? kpiSuma.campo : ((self.$('campo-suma-config') || {}).value || ''),
+            fecha: (self.$('campana-fecha') || {}).value || '',
+            fechaConvocatoria: (self.$('conv-fecha-convocatoria-config') || {}).value || '',
+            wsPersonal: (self.$('conv-ws-personal') || {}).value || '',
+            dialogo: (self.$('campana-dialogo') || {}).value || '',
+            meta: kpisConfig.length && kpisConfig[0].meta > 0 ? kpisConfig[0].meta : metaGlobal,
+            usuario: (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '')
+          }], function (res) {
+            if (!res || !res.ok) self.toast('Campaña guardada, pero la convocatoria requiere revisión: ' + ((res && res.error) || ''), 'warning');
+          }, function (e) {
+            self.toast('No se pudo configurar la convocatoria: ' + (e && e.message ? e.message : e), 'error');
+          });
+        };
+        window.procesarCampana.__conv = true;
+      }
+
+      // Navegación nativa: oculta la sección convocatoria.
+      const mostrarOriginal = window.mostrarSeccion;
+      if (mostrarOriginal && !mostrarOriginal.__conv) {
+        window.mostrarSeccion = function () {
+          const sec = self.$('seccion-convocatoria');
+          if (sec) sec.style.display = 'none';
+          const btn = self.$('btn-nav-convocatoria');
+          if (btn) btn.classList.remove('active');
+          return mostrarOriginal.apply(this, arguments);
+        };
+        window.mostrarSeccion.__conv = true;
+      }
+
+      const mostrarOperadorOriginal = window.mostrarSeccionOperador;
+      if (mostrarOperadorOriginal && !mostrarOperadorOriginal.__conv) {
+        window.mostrarSeccionOperador = function () {
+          const sec = self.$('seccion-convocatoria');
+          if (sec) sec.style.display = 'none';
+          return mostrarOperadorOriginal.apply(this, arguments);
+        };
+        window.mostrarSeccionOperador.__conv = true;
+      }
+
+      // Inicio de campaña del operador: desvía sólo las campañas en modo Convocatoria.
+      const iniciarOriginal = window.iniciarGestionCampana;
+      if (iniciarOriginal && !iniciarOriginal.__conv) {
+        window.iniciarGestionCampana = function (campana) {
+          const selfArg = this;
+          if (!campana || !campana.nombre) return iniciarOriginal.apply(selfArg, arguments);
+          self.rpc('convocarObtenerMeta', [campana.nombre], function (meta) {
+            if (meta && meta.modalidad === 'Convocatoria') self.abrirParaOperador(campana);
+            else iniciarOriginal.apply(selfArg, [campana]);
+          }, function () { iniciarOriginal.apply(selfArg, [campana]); });
+        };
+        window.iniciarGestionCampana.__conv = true;
+      }
+    },
+
+    marcarCampanasTabla: function () {
+      if (typeof DATOS_CAMPANAS === 'undefined' || !this.$('tabla-campanas-body')) return;
+      const self = this;
+      Array.prototype.forEach.call(document.querySelectorAll('#tabla-campanas-body tr'), function (tr) {
+        if (tr.dataset.convRevisado) return;
+        const html = tr.innerHTML || '';
+        const m = html.match(/prepararEdicion\((\d+)\)/);
+        if (!m) return;
+        tr.dataset.convRevisado = '1';
+        const campana = DATOS_CAMPANAS[parseInt(m[1], 10)];
+        if (!campana) return;
+        self.rpc('convocarObtenerMeta', [campana.nombre], function (meta) {
+          if (!meta || meta.modalidad !== 'Convocatoria') return;
+          const celda = tr.querySelector('td:last-child');
+          if (!celda || celda.querySelector('.conv-btn-tabla')) return;
+          const btn = document.createElement('button');
+          btn.className = 'btn btn-outline-primary rounded-pill btn-sm ms-1 conv-btn-tabla';
+          btn.title = 'Abrir gestión por directorio';
+          btn.innerHTML = '<i class="fas fa-users-line"></i>';
+          btn.onclick = function () { self.abrir(); self.seleccionarCampana(campana.nombre); };
+          celda.appendChild(btn);
+        }, function () { /* silencioso */ });
+      });
+    },
+
+    // -------------------------------------------------------------- navegación
+    abrir: function (esOperador) {
+      this.ubicarSeccion(!!esOperador);
+      this.aplicarPermisos();
+      ['seccion-campanas', 'seccion-formularios', 'seccion-usuarios',
+       'seccion-supervisor', 'seccion-ranking', 'seccion-dashboard',
+       'seccion-mis-campanas', 'seccion-gestion-llamada', 'seccion-mis-estadisticas'
+      ].forEach(function (id) {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+      });
+      const sec = this.$('seccion-convocatoria');
+      if (sec) sec.style.display = 'block';
+      const vista = this.$(esOperador ? 'vista-operador' : 'vista-admin');
+      if (vista) vista.style.display = 'block';
+      const nav = this.$('btn-nav-convocatoria');
+      if (nav) nav.classList.add('active');
+      if (typeof Dashboard !== 'undefined') Dashboard.detener();
+      this.cargarSelector();
+    },
+
+    abrirParaOperador: function (campana) {
+      this.abrir(true);
+      this.seleccionarCampana(campana.nombre);
+      const subtitulo = this.$('conv-subtitulo');
+      if (subtitulo) subtitulo.innerText = 'Operador: ' + (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '') + ' · ' + campana.nombre;
+    },
+
+    cargarSelector: function (preservar) {
+      const sel = this.$('conv-select-campana');
+      if (!sel) return;
+      const anterior = preservar ? sel.value : '';
+      sel.innerHTML = '<option value="">Cargando…</option>';
+      const self = this;
+      this.rpc('convocarListarCampanas', [], function (lista) {
+        self.CAMPANAS = lista || [];
+        if (!lista || !lista.length) {
+          sel.innerHTML = '<option value="">No hay campañas en modo Convocatoria</option>';
+          self.$('conv-tabla-body').innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">Configura una campaña en modo Convocatoria para comenzar.</td></tr>';
+          return;
+        }
+        sel.innerHTML = lista.map(function (c) {
+          return '<option value="' + self.esc(c.nombre) + '">' + self.esc(c.nombre) + '</option>';
+        }).join('');
+        if (anterior && lista.some(function (c) { return c.nombre === anterior; })) sel.value = anterior;
+        self.cambiarCampana();
+      });
+    },
+
+    seleccionarCampana: function (nombre) {
+      const sel = this.$('conv-select-campana');
+      if (sel) {
+        sel.innerHTML = '<option value="' + this.esc(nombre) + '">' + this.esc(nombre) + '</option>';
+        sel.value = nombre;
+      }
+      this.cambiarCampana();
+    },
+
+    cambiarCampana: function () {
+      const nombre = this.nombreCampana();
+      if (!nombre) return;
+      const self = this;
+      // Nueva campaña: se invalidan las firmas de selects y de consulta.
+      this.FILTRO_ESTADOS = null;
+      this.FILTRO_MUNICIPIOS = null;
+      this.CONSULTA_ACTUAL = '';
+      this.REPORTE = null;
+      this.LOTE_WS = null;
+      const subtitulo = this.$('conv-subtitulo');
+      if (subtitulo) subtitulo.innerText = 'Campaña: ' + nombre;
+      this.rpc('convocarObtenerContexto', [nombre, (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '')], function (ctx) {
+        if (!ctx || ctx.error) {
+          self.toast('No se pudo abrir la convocatoria: ' + ((ctx && ctx.error) || ''), 'error');
+          return;
+        }
+        self.ACTUAL = ctx;
+        const ayudaWs = self.$('conv-ficha-personal-ayuda');
+        if (ayudaWs) {
+          ayudaWs.innerText = ctx.wsPersonal
+            ? '«Enviar a mi WS» abre el chat ' + ctx.wsPersonal + ' (configurado en Campañas).'
+            : 'Configura el WhatsApp personal en Campañas para usar «Enviar a mi WS».';
+        }
+        self.aplicarPermisos();
+        self.REGISTRO = null;
+        const selEstado = self.$('conv-f-estado');
+        const estados = (ctx.estadosPermitidos && ctx.estadosPermitidos.length) ? ctx.estadosPermitidos : (ctx.estadosCampana || []);
+        selEstado.innerHTML = '<option value="">Todos</option>' + estados.map(function (e) {
+          return '<option value="' + self.esc(e) + '">' + self.esc(e) + '</option>';
+        }).join('');
+        self.FILTRO_ESTADOS = estados.join('|');
+        const selMuni = self.$('conv-f-municipio');
+        selMuni.innerHTML = '<option value="">Todos</option>';
+        self.FILTRO_MUNICIPIOS = '';
+        const dlg = self.$('conv-dialogo');
+        if (dlg) dlg.textContent = ctx.campana.dialogo || 'Sin diálogo asignado.';
+        const formNombre = self.$('conv-form-nombre');
+        if (formNombre) formNombre.innerText = ctx.formulario || '';
+        const carpeta = self.$('conv-btn-carpeta');
+        // La URL ya viene en el contexto y en el listado: cero RPC adicionales.
+        const campanaLista = (self.CAMPANAS || []).find(function (c) { return c.nombre === nombre; }) || {};
+        const url = ctx.carpetaUrl || campanaLista.carpetaUrl || '';
+        if (carpeta) {
+          carpeta.classList.toggle('d-none', !self.esAdmin() || !url);
+          if (url) carpeta.href = url;
+        }
+        self.recargarTabla();
+        self.cargarAgenda();
+      });
+    },
+
+    cambiarEstadoFiltro: function () {
+      // Al cambiar el padre, el hijo deja de ser válido y debe reiniciarse.
+      const muni = this.$('conv-f-municipio');
+      if (muni) muni.value = '';
+      this.recargarTabla();
+    },
+
+    buscarDebounce: function () {
+      clearTimeout(this.BUSCAR_TIMER);
+      const self = this;
+      this.BUSCAR_TIMER = setTimeout(function () { self.recargarTabla(); }, 250);
+    },
+
+    recargarTabla: function (forzar) {
+      const nombre = this.nombreCampana();
+      if (!nombre) return;
+      const usuario = (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '');
+      const filtros = this.filtros();
+      const firma = nombre + '|' + JSON.stringify(filtros);
+      // Evita RPC duplicados por eventos repetidos (mismo filtro, misma campaña).
+      if (!forzar && this.CONSULTA_ACTUAL === firma) return;
+      this.CONSULTA_ACTUAL = firma;
+      const self = this;
+
+      this.rpc('convocarCargarDirectorio', [nombre, usuario, filtros], function (resp) {
+        if (!resp || resp.error) {
+          self.CONSULTA_ACTUAL = '';
+          self.$('conv-tabla-body').innerHTML = '<tr><td colspan="7" class="text-danger text-center py-4">' +
+            self.esc((resp && resp.error) || 'Error al cargar directorio') + '</td></tr>';
+          return;
+        }
+        self.FILAS = resp.rows || [];
+        self.poblarEstadosFiltro(resp.estados || []);
+        self.poblarMunicipios(resp.municipios || []);
+        self.renderTabla(resp);
+        self.aplicarKPIs(resp.kpi);
+      }, function (e) {
+        self.CONSULTA_ACTUAL = '';
+        self.toast('Error de conexión: ' + (e && e.message ? e.message : e), 'error');
+      });
+    },
+
+    aplicarKPIs: function (kpi) {
+      if (!kpi || kpi.error) return;
+      const registros = this.$('conv-kpi-registros');
+      const gestionados = this.$('conv-kpi-gestionados');
+      if (registros) registros.innerText = kpi.totalRegistros || 0;
+      if (gestionados) gestionados.innerText = kpi.gestionados || 0;
+
+      const desglose = this.$('conv-kpi-desglose');
+      if (desglose) {
+        desglose.textContent = (kpi.contactosEfectivos || 0) + ' contactos efectivos · ' +
+          (kpi.conInformacionCompleta || 0) + ' con info completa · ' +
+          (kpi.pendientes || 0) + ' pendientes · ' +
+          (kpi.fallidas || 0) + ' fallidas';
+      }
+
+      const misLlamadas = this.$('conv-kpi-mis-llamadas');
+      const misDesglose = this.$('conv-kpi-mis-desglose');
+      const propias = kpi.statsOperador || {};
+      if (misLlamadas) misLlamadas.innerText = propias.llamadas || 0;
+      if (misDesglose) {
+        misDesglose.textContent = (propias.contactosEfectivos || 0) + ' efectivos · ' +
+          (propias.exitosas || 0) + ' exitosos · ' +
+          (propias.pendientes || 0) + ' pendientes · ' +
+          (propias.fallidas || 0) + ' fallidas';
+      }
+
+      const cont = this.$('conv-kpis-dinamicos');
+      if (!cont) return;
+      let items = Array.isArray(kpi.kpis) ? kpi.kpis.slice() : [];
+      if (!items.length) {
+        items = [
+          {
+            label: 'Con información completa', tipo: 'conteo', valor: kpi.conInformacionCompleta || 0,
+            meta: kpi.meta || 0, avance: kpi.avance || 0
+          },
+          {
+            label: kpi.campoSuma || 'Campo numérico clave', tipo: 'suma',
+            valor: kpi.sumaCampo || 0, meta: 0, avance: 0
+          }
+        ];
+      }
+      // Solo se reemplazan las tarjetas generadas; las base permanecen intactas.
+      Array.prototype.slice.call(cont.querySelectorAll('.conv-kpi-generado'))
+        .forEach(function (n) {
+          if (n.parentNode) n.parentNode.removeChild(n);
+        });
+      cont.insertAdjacentHTML('beforeend', items.map(function (item, idx) {
+        return ConvocatoriasUI.tarjetaKPI(item, idx);
+      }).join(''));
+    },
+
+    tarjetaKPI: function (item, idx) {
+      const colores = ['success', 'info', 'primary', 'warning', 'danger', 'secondary'];
+      const color = colores[idx % colores.length];
+      const etiqueta = item.label || item.campo || 'KPI';
+      const valor = Number(item.valor || 0).toLocaleString('es-VE', { maximumFractionDigits: 2 });
+      const meta = Number(item.meta || 0);
+      const metaTxt = meta > 0
+        ? meta.toLocaleString('es-VE', { maximumFractionDigits: 2 })
+        : '';
+      const tipo = item.tipo === 'conteo' ? 'Conteo' : 'Suma';
+      const avance = Math.max(0, Math.min(100, Number(item.avance || 0)));
+      return '<div class="col-6 col-lg-3 conv-kpi-col conv-kpi-generado">' +
+        '<div class="glass-card p-3 h-100">' +
+        '<div class="small text-muted text-truncate" title="' + this.esc(etiqueta) + '">' +
+        this.esc(etiqueta) + '</div>' +
+        '<div class="small text-muted" style="font-size:.7rem;">' + tipo + '</div>' +
+        '<div class="h4 fw-bold mb-0 text-' + color + '">' + valor +
+        (metaTxt ? '<span class="fs-6 text-muted"> / ' + metaTxt + '</span>' : '') +
+        '</div>' +
+        (meta > 0
+          ? '<div class="progress mt-2" style="height:5px;">' +
+            '<div class="progress-bar bg-' + color + '" style="width:' + avance + '%"></div></div>'
+          : '') +
+        '</div></div>';
+    },
+
+    // -------------------------------------------------------------- agenda de reintentos
+    cargarAgenda: function () {
+      const nombre = this.nombreCampana();
+      const banner = this.$('conv-agenda');
+      if (!nombre || !banner) return;
+      const sec = this.$('seccion-convocatoria');
+      if (sec && sec.style.display === 'none') return;
+
+      const self = this;
+      this.rpc('convocarObtenerAgenda', [
+        nombre,
+        (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '')
+      ], function (res) {
+        if (!res || !res.ok || !res.items || !res.items.length) {
+          banner.classList.add('d-none');
+          self.AGENDA_ACTUAL = [];
+          return;
+        }
+        self.AGENDA_ACTUAL = res.items;
+        self.renderAgenda(res.items);
+        self.notificarAgenda(res.items);
+      }, function () {
+        banner.classList.add('d-none');
+      });
+    },
+
+    renderAgenda: function (items) {
+      const banner = this.$('conv-agenda');
+      if (!banner) return;
+      const vencidas = items.filter(function (i) { return i.vencida; }).length;
+      const resumen = items.slice(0, 3).map(function (i) {
+        return '<div class="small">' +
+          '• <b>' + ConvocatoriasUI.esc(i.fecha + ' ' + i.hora) + '</b> · ' +
+          ConvocatoriasUI.esc(i.responsable || i.idRegistro) +
+          (i.municipio ? ' · ' + ConvocatoriasUI.esc(i.municipio) : '') +
+          (i.vencida ? ' <span class="text-danger fw-bold">(vencida)</span>' : '') +
+          '</div>';
+      }).join('');
+
+      banner.innerHTML =
+        '<div class="d-flex flex-wrap justify-content-between align-items-start gap-2">' +
+          '<div>' +
+            '<div class="fw-bold small"><i class="fas fa-bell me-1"></i> Llamadas agendadas (' + items.length + ')' +
+              (vencidas ? ' · <span class="text-danger">' + vencidas + ' vencidas</span>' : '') +
+            '</div>' + resumen +
+          '</div>' +
+          '<div class="d-flex gap-2">' +
+            '<button class="btn btn-outline-secondary btn-sm rounded-pill" onclick="ConvocatoriasUI.activarAvisos()">' +
+              '<i class="fas fa-bell me-1"></i> Activar avisos' +
+            '</button>' +
+            '<button class="btn btn-outline-primary btn-sm rounded-pill" onclick="ConvocatoriasUI.abrirAgenda()">' +
+              '<i class="fas fa-list me-1"></i> Ver todas' +
+            '</button>' +
+          '</div>' +
+        '</div>';
+      banner.classList.remove('d-none');
+    },
+
+    notificarAgenda: function (items) {
+      const nuevos = items.filter(function (i) { return !ConvocatoriasUI.AGENDA_NOTIFICADOS[i.clave]; });
+      if (!nuevos.length) return;
+      nuevos.forEach(function (i) { ConvocatoriasUI.AGENDA_NOTIFICADOS[i.clave] = true; });
+
+      const primero = nuevos[0];
+      const cuerpo = (primero.vencida ? 'Reintento vencido' : 'Llamada agendada') + ': ' +
+        (primero.responsable || primero.idRegistro) + ' · ' + primero.fecha + ' ' + primero.hora;
+      this.toast('🔔 ' + cuerpo, primero.vencida ? 'error' : 'warning');
+
+      if ('Notification' in window && Notification.permission === 'granted') {
+        try { new Notification('Briana · Convocatoria', { body: cuerpo }); } catch (e) { /* no bloquea */ }
+      }
+    },
+
+    activarAvisos: function () {
+      if (!('Notification' in window)) {
+        this.toast('Este navegador no admite avisos del sistema; el panel interno sí funciona.', 'warning');
+        return;
+      }
+      const self = this;
+      Notification.requestPermission().then(function (permiso) {
+        self.toast(
+          permiso === 'granted' ? 'Avisos activados correctamente.' : 'Avisos no activados; usa el panel interno.',
+          permiso === 'granted' ? 'success' : 'warning'
+        );
+      });
+    },
+
+    abrirAgenda: function () {
+      const modalEl = this.$('conv-modal-agenda');
+      if (!modalEl) return;
+      if (modalEl.parentElement !== document.body) document.body.appendChild(modalEl);
+      const items = this.AGENDA_ACTUAL || [];
+      const cuerpo = this.$('conv-agenda-body');
+      if (cuerpo) {
+        cuerpo.innerHTML = items.length ? items.map(function (i) {
+          return '<tr>' +
+            '<td class="small">' + ConvocatoriasUI.esc(i.fecha + ' ' + i.hora) + '</td>' +
+            '<td class="small">' + ConvocatoriasUI.esc(i.responsable || i.idRegistro) + '</td>' +
+            '<td class="small">' + ConvocatoriasUI.esc(i.estado) + ' / ' + ConvocatoriasUI.esc(i.municipio) + '</td>' +
+            '<td class="small">' + ConvocatoriasUI.esc(i.comuna) + '</td>' +
+            '<td class="small">' + ConvocatoriasUI.esc(i.operador) + '</td>' +
+            '<td class="small">' + (i.vencida
+              ? '<span class="badge bg-danger">Vencida</span>'
+              : '<span class="badge bg-warning text-dark">Próxima</span>') + '</td>' +
+            '<td class="text-end">' +
+              '<button class="btn btn-sm btn-outline-primary rounded-pill" ' +
+                'data-id="' + ConvocatoriasUI.esc(i.idRegistro) + '" ' +
+                'onclick="ConvocatoriasUI.gestionarAgenda(this.dataset.id)">' +
+                'Gestionar</button>' +
+            '</td>' +
+          '</tr>';
+        }).join('') : '<tr><td colspan="7" class="text-center text-muted py-3">No hay reintentos pendientes.</td></tr>';
+      }
+      bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    },
+
+    gestionarAgenda: function (idRegistro) {
+      const modal = bootstrap.Modal.getInstance(this.$('conv-modal-agenda'));
+      if (modal) modal.hide();
+      const idx = this.FILAS.findIndex(function (f) { return String(f._id) === String(idRegistro); });
+      if (idx === -1) {
+        this.toast('El registro no está en el filtro activo. Quita filtros y vuelve a intentar.', 'warning');
+        return;
+      }
+      const self = this;
+      setTimeout(function () { self.abrirGestion(idx); }, 250);
+    },
+
+    poblarEstadosFiltro: function (valores) {
+      const sel = this.$('conv-f-estado');
+      if (!sel) return;
+      const actual = sel.value;
+      const lista = Array.isArray(valores) ? valores.filter(function (e) {
+        const v = String(e || '').trim();
+        return v && v.toLowerCase() !== 'todos';
+      }) : [];
+      const firma = lista.join('|');
+      // No se reconstruye el DOM si el catálogo no cambió: evita parpadeos.
+      if (this.FILTRO_ESTADOS === firma && (!actual || lista.indexOf(actual) !== -1)) return;
+      sel.innerHTML = '<option value="">Todos</option>' + lista.map(function (e) {
+        return '<option value="' + ConvocatoriasUI.esc(e) + '">' + ConvocatoriasUI.esc(e) + '</option>';
+      }).join('');
+      sel.value = lista.indexOf(actual) !== -1 ? actual : '';
+      this.FILTRO_ESTADOS = firma;
+    },
+
+    poblarMunicipios: function (valores) {
+      const sel = this.$('conv-f-municipio');
+      if (!sel) return;
+      const actual = sel.value;
+      const lista = Array.isArray(valores) ? valores : [];
+      const firma = lista.join('|');
+      if (this.FILTRO_MUNICIPIOS === firma && (!actual || lista.indexOf(actual) !== -1)) return;
+      sel.innerHTML = '<option value="">Todos</option>' + lista.map(function (m) {
+        return '<option value="' + ConvocatoriasUI.esc(m) + '">' + ConvocatoriasUI.esc(m) + '</option>';
+      }).join('');
+      sel.value = lista.indexOf(actual) !== -1 ? actual : '';
+      this.FILTRO_MUNICIPIOS = firma;
+    },
+
+    badgeEstatus: function (estatus) {
+      const texto = this.estatusCanonico(estatus) || 'Pendiente';
+      const clase = texto === 'Exitosa' ? 'confirmado'
+        : texto === 'Fallida' ? 'no-contesta' : 'pendiente';
+      return '<span class="conv-badge ' + clase + '">' + this.esc(texto) + '</span>';
+    },
+
+    renderTabla: function (resp) {
+      const cuerpo = this.$('conv-tabla-body');
+      const info = this.$('conv-tabla-info');
+      const aviso = resp.tieneColumnaEstado === false
+        ? ' · No se detectó columna Estado; se listan todos los registros.'
+        : '';
+      if (!this.FILAS.length) {
+        cuerpo.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">No hay registros con los filtros activos.</td></tr>';
+        if (info) info.innerText = '0 de ' + (resp.totalDirectorio || 0) + ' registros' + aviso;
+        return;
+      }
+      const self = this;
+      const usuarioActual = (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '');
+      cuerpo.innerHTML = this.FILAS.map(function (f, idx) {
+        const estatus = self.estatusCanonico(f._estatus) || 'Pendiente';
+        const esExitosa = !!f._gestionado && estatus === 'Exitosa';
+        const esFallida = !!f._gestionado && estatus === 'Fallida';
+        const reservadoPor = f._reservadoPor || '';
+        const operadorGestion = f._operadorGestion || '';
+        const pendienteAjeno = estatus === 'Pendiente' && operadorGestion &&
+          self.normUsuario(operadorGestion) !== self.normUsuario(usuarioActual) && !self.esAdmin();
+        const reservAjena = reservadoPor &&
+          self.normUsuario(reservadoPor) !== self.normUsuario(usuarioActual);
+        const cierreDefinitivo = !!f._cierreDefinitivo;
+
+        // La ficha completa también se ofrece en pendientes propios y en registros
+        // aún no gestionados: el operador la envía y el contacto la llena después.
+        const pendientePropio = estatus === 'Pendiente' && !reservAjena &&
+          (!operadorGestion || self.normUsuario(operadorGestion) === self.normUsuario(usuarioActual));
+        const sinGestion = !f._gestionado && !reservAjena;
+        // Fallida ya no es terminal: se puede reintentar y también enviar su ficha.
+        const puedeFicha = esExitosa || esFallida || pendientePropio || sinGestion;
+
+        let acciones;
+        if (cierreDefinitivo) {
+          // Cierre definitivo: se consulta/envía la ficha, pero NO se vuelve a llamar.
+          acciones = '<div class="d-flex justify-content-end flex-wrap gap-1">' +
+            '<button class="btn btn-sm btn-outline-success" onclick="ConvocatoriasUI.copiarFichaGestion(' + idx + ')">' +
+            '<i class="fas fa-copy me-1"></i>Copiar ficha</button>' +
+            '<button class="btn btn-sm btn-success" onclick="ConvocatoriasUI.enviarFichaWhatsApp(' + idx + ')">' +
+            '<i class="fab fa-whatsapp me-1"></i>Enviar por WS</button>' +
+            '<button class="btn btn-sm btn-outline-secondary" onclick="ConvocatoriasUI.verFichaGestion(' + idx + ')">' +
+            '<i class="fas fa-eye me-1"></i>Ver</button>' +
+            '</div>';
+        } else if (puedeFicha) {
+          acciones = '<div class="d-flex justify-content-end flex-wrap gap-1">' +
+            '<button class="btn btn-sm btn-outline-success" onclick="ConvocatoriasUI.copiarFichaGestion(' + idx + ')">' +
+            '<i class="fas fa-copy me-1"></i>Copiar ficha</button>' +
+            '<button class="btn btn-sm btn-success" onclick="ConvocatoriasUI.enviarFichaWhatsApp(' + idx + ')">' +
+            '<i class="fab fa-whatsapp me-1"></i>Enviar por WS</button>' +
+            (esExitosa
+              ? '<button class="btn btn-sm btn-outline-secondary" onclick="ConvocatoriasUI.verFichaGestion(' + idx + ')">' +
+                '<i class="fas fa-eye me-1"></i>Ver</button>'
+              : '<button class="btn btn-sm btn-outline-primary conv-btn-gestionar" onclick="ConvocatoriasUI.abrirGestion(' + idx + ')">' +
+                '<i class="fas fa-headset me-1"></i>Gestionar</button>') +
+            '</div>';
+        } else if (pendienteAjeno || reservAjena) {
+          const motivo = reservAjena
+            ? 'En gestión por ' + reservadoPor
+            : 'Reintento de ' + operadorGestion;
+          acciones = '<span class="conv-badge pendiente" title="' + self.esc(motivo) + '">' +
+            self.esc(motivo) + '</span>';
+        } else {
+          acciones = '<button class="btn btn-outline-primary conv-btn-gestionar" onclick="ConvocatoriasUI.abrirGestion(' + idx + ')">' +
+            '<i class="fas fa-headset me-1"></i>Gestionar</button>';
+        }
+        return '<tr>' +
+          '<td>' + self.esc(f._estado) + '</td>' +
+          '<td>' + self.esc(f._municipio) + '</td>' +
+          '<td>' + self.esc(f._entidad) + '</td>' +
+          '<td class="fw-bold">' + self.esc(f._responsable) + '</td>' +
+          '<td dir="ltr">' + self.esc(f._telefono) + '</td>' +
+          '<td>' + self.badgeEstatus(f._estatus) +
+            (cierreDefinitivo ? '<div class="small text-danger mt-1">Sin reintento</div>' : '') +
+            (f._gestionado
+              ? '<div class="small text-muted mt-1">Intentos: ' + self.esc(f._intentos || 1) + '</div>'
+              : '') +
+          '</td>' +
+          '<td class="text-end">' + acciones + '</td>' +
+          '</tr>';
+      }).join('');
+      if (info) info.innerText = this.FILAS.length + ' de ' + (resp.totalDirectorio || 0) + ' registros' + aviso;
+    },
+
+    // -------------------------------------------------------------- reserva por fila
+    normUsuario: function (valor) {
+      return String(valor == null ? '' : valor).trim().toLowerCase();
+    },
+
+    limpiarReservaLocal: function () {
+      if (this.RESERVA_TIMER) {
+        clearInterval(this.RESERVA_TIMER);
+        this.RESERVA_TIMER = null;
+      }
+      this.RESERVA_ID = '';
+    },
+
+    liberarReserva: function () {
+      const id = this.RESERVA_ID;
+      if (!id) return;
+      this.limpiarReservaLocal();
+      const nombre = this.nombreCampana();
+      if (!nombre) return;
+      const usuario = (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '');
+      this.rpc('convocarLiberarReserva', [nombre, id, usuario], function () {}, function () {});
+    },
+
+    renovarReserva: function () {
+      const id = this.RESERVA_ID;
+      const nombre = this.nombreCampana();
+      if (!id || !nombre) return;
+      const self = this;
+      const usuario = (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '');
+      this.rpc('convocarRenovarReserva', [nombre, id, usuario], function (res) {
+        if (res && res.ok) return;
+        self.limpiarReservaLocal();
+        self.toast('Tu reserva de la fila venció. Cierra y vuelve a abrir el registro.', 'warning');
+      }, function () { /* se reintenta en el siguiente latido */ });
+    },
+
+    abrirGestion: function (idx) {
+      const fila = this.FILAS[idx];
+      if (!fila || this.ABRIENDO_GESTION) return;
+      if (!this.ACTUAL) { this.toast('Carga primero una campaña.', 'warning'); return; }
+      const nombre = this.nombreCampana();
+      if (!nombre || !fila._id) { this.toast('Registro inválido.', 'error'); return; }
+      const self = this;
+      const usuario = (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '');
+      this.ABRIENDO_GESTION = true;
+      this.rpc('convocarReservarFila', [nombre, fila._id, usuario], function (res) {
+        self.ABRIENDO_GESTION = false;
+        if (!res || !res.ok) {
+          self.toast('No se pudo abrir: ' + ((res && res.error) || 'registro no disponible'), 'warning');
+          self.recargarTabla(true);
+          return;
+        }
+        self.limpiarReservaLocal();
+        self.RESERVA_ID = fila._id;
+        self.RESERVA_TIMER = setInterval(function () { ConvocatoriasUI.renovarReserva(); }, 60000);
+        self.abrirGestionReservada(idx);
+      }, function (e) {
+        self.ABRIENDO_GESTION = false;
+        self.toast('Error al reservar el registro: ' + (e && e.message ? e.message : e), 'error');
+      });
+    },
+
+    // El modal se muestra solo después de haber asegurado la fila.
+    abrirGestionReservada: function (idx) {
+      const fila = this.FILAS[idx];
+      if (!fila) return;
+      if (!this.ACTUAL) { this.toast('Carga primero una campaña.', 'warning'); return; }
+      this.REGISTRO = fila;
+      this.ID_GESTION = null;
+      this.ESTATUS_ACTUAL = fila._estatus || '';
+
+      this.$('conv-modal-registro').innerText =
+        'Registro ' + fila._idx + ' · ' + (fila._estado || '') + ' / ' + (fila._municipio || '');
+      this.$('conv-responsable').value = fila._responsable || '';
+      this.$('conv-telefono').value = fila._telefono || '';
+      this.$('conv-estado').value = fila._estado || '';
+      this.$('conv-municipio').value = fila._municipio || '';
+      this.$('conv-parroquia').value = fila._parroquia || '';
+      this.$('conv-entidad').value = fila._entidad || '';
+      const fechaConv = this.$('conv-fecha-convocatoria');
+      if (fechaConv) {
+        fechaConv.value = fila._fechaConvocatoria ||
+          (this.ACTUAL && this.ACTUAL.fechaConvocatoria) ||
+          this.fechaLocalISO(new Date());
+      }
+      const f = this.$('conv-reintento-fecha');
+      const h = this.$('conv-reintento-hora');
+      if (f) f.value = fila._reintentoFecha || '';
+      if (h) h.value = fila._reintentoHora || '';
+
+      this.SECCIONES_ORIGINALES = this.ACTUAL.secciones || [];
+      this.CAMPOS = this.ACTUAL.campos || [];
+      this.SECCIONES = this.SECCIONES_ORIGINALES;
+      this.renderCampos();
+      this.actualizarFicha();
+      this.actualizarEstadoLlamada();
+
+      const modalEl = this.$('conv-modal-gestion');
+      if (modalEl.parentElement !== document.body) document.body.appendChild(modalEl);
+      const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+      modal.show();
+    },
+
+    renderCampos: function () {
+      const cont = this.$('conv-campos-dinamicos');
+      if (!cont) return;
+      const self = this;
+      if (!this.CAMPOS.length) {
+        cont.innerHTML = '<div class="alert alert-warning py-2 small">El formulario asignado no tiene campos.</div>';
+        return;
+      }
+
+      const porSeccion = { sin_seccion: [] };
+      (this.SECCIONES || []).forEach(function (s) { porSeccion[s.id] = { nombre: s.nombre, campos: [] }; });
+      this.CAMPOS.forEach(function (c) {
+        if (c.seccion && porSeccion[c.seccion]) porSeccion[c.seccion].campos.push(c);
+        else porSeccion.sin_seccion.push(c);
+      });
+
+      const renderCampo = function (c) {
+        const req = !!c.obligatorio;
+        const attrs = 'data-label="' + self.esc(c.label) + '" data-id="' + self.esc(c.id) + '" data-tipo="' + self.esc(c.tipo) + '"';
+        let input = '';
+        const tipo = c.tipo;
+
+        if (['texto', 'correo', 'telefono'].indexOf(tipo) !== -1) {
+          input = '<input type="text" class="form-control form-control-sm" ' + attrs + ' ' +
+            (c.minLength ? 'minlength="' + c.minLength + '" ' : '') +
+            (c.maxLength ? 'maxlength="' + c.maxLength + '" ' : '') + '>';
+        } else if (tipo === 'textarea') {
+          input = '<textarea rows="2" class="form-control form-control-sm" ' + attrs + '></textarea>';
+        } else if (tipo === 'fecha') {
+          input = '<input type="date" class="form-control form-control-sm" ' + attrs + '>';
+        } else if (tipo === 'hora') {
+          input = '<input type="time" class="form-control form-control-sm" ' + attrs + '>';
+        } else if (tipo === 'numerico') {
+          input = '<input type="text" inputmode="numeric" class="form-control form-control-sm conv-numerico" ' + attrs +
+            ' oninput="this.value=this.value.replace(/[^0-9.,-]/g,\'\')">';
+        } else if (tipo === 'suma_validada') {
+          const itemsSuma = Array.isArray(c.items) && c.items.length ? c.items : ['Niños', 'Jóvenes', 'Adultos'];
+          input = '<div class="conv-suma-block border rounded p-2 bg-light">' +
+            '<input type="text" inputmode="numeric" class="form-control form-control-sm conv-suma-total" ' + attrs +
+              ' placeholder="Total" oninput="this.value=this.value.replace(/[^0-9]/g,\'\'); ConvocatoriasUI.actualizarIndicadoresSuma()">' +
+            '<div class="mt-2 ps-3 border-start">' + itemsSuma.map(function (item, idx) {
+              return '<div class="mb-1">' +
+                '<label class="form-label small mb-0">' + self.esc(item) + '</label>' +
+                '<input type="text" inputmode="numeric" class="form-control form-control-sm conv-suma-item" ' +
+                  'data-label="' + self.esc(item) + '" data-id="' + self.esc(c.id) + '_item_' + idx + '" placeholder="0" ' +
+                  'oninput="this.value=this.value.replace(/[^0-9]/g,\'\'); ConvocatoriasUI.actualizarIndicadoresSuma()">' +
+                '</div>';
+            }).join('') + '</div>' +
+            '<div class="small mt-1 conv-suma-indicador text-muted"></div>' +
+          '</div>';
+        } else if (tipo === 'porcentaje') {
+          input = '<div class="input-group input-group-sm"><input type="number" min="0" max="100" class="form-control" ' + attrs +
+            '><span class="input-group-text">%</span></div>';
+        } else if (tipo === 'radio' || tipo === 'checkbox') {
+          input = '<div class="d-flex flex-wrap gap-3 mt-1">' + (c.opciones || []).map(function (o, i) {
+            const salto = (c.saltos || []).find(function (s) { return s.opcion === o; }) || {};
+            return '<div class="form-check">' +
+              '<input class="form-check-input conv-opcion" type="' + tipo + '" id="convopt_' + self.esc(c.id) + '_' + i + '" value="' + self.esc(o) + '" ' +
+              attrs.replace('data-label', 'data-label') + ' data-dest="' + self.esc(salto.destino || '') + '" ' +
+              'data-especiales="' + self.esc(JSON.stringify(salto.especiales || [])) + '">' +
+              '<label class="form-check-label small" for="convopt_' + self.esc(c.id) + '_' + i + '">' + self.esc(o) + '</label></div>';
+          }).join('') + '</div>';
+        } else if (tipo === 'select_busqueda') {
+          const pestana = c.nombrePestana || 'Estados';
+          const col = parseInt(c.fuenteTerritorio || '0', 10);
+          const raw = (window.FUENTES_DATOS && window.FUENTES_DATOS[pestana]) || window.ESTADOS_DATA || [];
+          let ops = '<option value="">Seleccione…</option>';
+          if (!c.dependeDe && Array.isArray(raw)) {
+            const unicos = Array.from(new Set(raw.map(function (r) { return r[col]; }).filter(Boolean))).sort();
+            ops += unicos.map(function (v) { return '<option value="' + self.esc(v) + '">' + self.esc(v) + '</option>'; }).join('');
+          }
+          input = '<select class="form-select form-select-sm conv-opcion conv-territorio" ' + attrs +
+            ' data-pestana="' + self.esc(pestana) + '" data-fuente="' + col + '" data-depende="' + self.esc(c.dependeDe || '') + '" ' +
+            'onchange="ConvocatoriasUI.actualizarDependientes(\'' + self.esc(c.id) + '\')">' + ops + '</select>';
+        } else if (tipo === 'cascada') {
+          input = '<select class="form-select form-select-sm conv-opcion" ' + attrs + '>' +
+            '<option value="" data-dest="" data-especiales="[]">Seleccione…</option>' +
+            (c.saltos || []).map(function (s) {
+              return '<option value="' + self.esc(s.opcion) + '" data-dest="' + self.esc(s.destino || '') + '" ' +
+                'data-especiales="' + self.esc(JSON.stringify(s.especiales || [])) + '">' + self.esc(s.opcion) + '</option>';
+            }).join('') + '</select>';
+        } else if (tipo === 'documento_identidad') {
+          input = '<div class="d-flex gap-1">' +
+            '<select class="form-select form-select-sm w-auto" data-prefix="' + self.esc(c.id) + '">' +
+            '<option>V-</option><option>E-</option><option>J-</option><option>G-</option></select>' +
+            '<input type="text" inputmode="numeric" class="form-control form-control-sm" ' + attrs + '></div>';
+        } else if (tipo === 'telefono_ve') {
+          const prefijos = self.prefijosVE();
+          const idPrefijo = 'convpref_' + self.idSeguro(c.id);
+          input = '<div class="d-flex gap-1">' +
+            '<select id="' + idPrefijo + '" class="form-select form-select-sm w-auto" data-prefix="' + self.esc(c.id) + '">' +
+            '<option value="">Prefijo</option>' +
+            '<optgroup label="Móvil">' + prefijos.movil.map(function (p) { return '<option value="' + p + '">' + p + '</option>'; }).join('') + '</optgroup>' +
+            '<optgroup label="Fijo">' + prefijos.fijo.map(function (p) { return '<option value="' + p + '">' + p + '</option>'; }).join('') + '</optgroup>' +
+            '</select>' +
+            '<input type="text" inputmode="numeric" placeholder="7 dígitos" class="form-control form-control-sm" ' + attrs +
+              ' oninput="ConvocatoriasUI.procesarTelefonoVE(this, \'' + idPrefijo + '\')"></div>';
+        } else if (tipo === 'guion') {
+          return '<div class="alert conv-dialogo py-2 small">' + self.esc(c.contenido || '') + '</div>';
+        } else {
+          input = '<input type="text" class="form-control form-control-sm" ' + attrs + '>';
+        }
+
+        return '<div class="conv-campo-wrapper" data-id="' + self.esc(c.id) + '" data-req="' + req + '">' +
+          '<label class="form-label small fw-bold">' + self.esc(c.label) + (req ? ' <span class="text-danger">*</span>' : '') + '</label>' +
+          input + '</div>';
+      };
+
+      let html = (porSeccion.sin_seccion || []).map(renderCampo).join('');
+      Object.keys(porSeccion).forEach(function (secId) {
+        if (secId === 'sin_seccion' || !porSeccion[secId].campos.length) return;
+        html += '<div class="card conv-seccion-card" data-sec="' + self.esc(secId) + '">' +
+          '<div class="card-header"><h6 class="mb-0 fw-bold text-primary"><i class="fas fa-folder-open me-1"></i>' +
+          self.esc(porSeccion[secId].nombre) + '</h6></div><div class="card-body py-2">' +
+          porSeccion[secId].campos.map(renderCampo).join('') + '</div></div>';
+      });
+      cont.innerHTML = html;
+
+      cont.oninput = function () { self.actualizarIndicadoresSuma(); self.actualizarFicha(); self.aplicarReglas(); };
+      cont.onchange = function () { self.actualizarIndicadoresSuma(); self.actualizarFicha(); self.aplicarReglas(); };
+      this.aplicarReglas();
+      this.actualizarIndicadoresSuma();
+    },
+
+    actualizarDependientes: function (idDisparador) {
+      const cont = this.$('conv-campos-dinamicos');
+      if (!cont) return;
+      const disparador = cont.querySelector('.conv-territorio[data-id="' + this.cssEsc(idDisparador) + '"]');
+      if (!disparador || !disparador.value) return;
+      const selfDep = this;
+      cont.querySelectorAll('.conv-territorio[data-depende="' + this.cssEsc(idDisparador) + '"]').forEach(function (sel) {
+        const pestana = sel.dataset.pestana || 'Estados';
+        const col = parseInt(sel.dataset.fuente || '0', 10);
+        const raw = (window.FUENTES_DATOS && window.FUENTES_DATOS[pestana]) || window.ESTADOS_DATA || [];
+        let validos = raw;
+        let actual = disparador;
+        while (actual && actual.value) {
+          const c = parseInt(actual.dataset.fuente || '0', 10);
+          validos = validos.filter(function (r) { return r[c] === actual.value; });
+          const siguiente = cont.querySelector('.conv-territorio[data-depende="' + selfDep.cssEsc(actual.dataset.id) + '"]');
+          actual = siguiente;
+        }
+        const unicos = Array.from(new Set(validos.map(function (r) { return r[col]; }).filter(Boolean))).sort();
+        sel.innerHTML = '<option value="">Seleccione…</option>' + unicos.map(function (v) {
+          return '<option value="' + ConvocatoriasUI.esc(v) + '">' + ConvocatoriasUI.esc(v) + '</option>';
+        }).join('');
+      });
+      this.actualizarFicha();
+    },
+
+    /** Reglas condicionales con el mismo contrato que Briana (destino / especiales). */
+    aplicarReglas: function () {
+      const cont = this.$('conv-campos-dinamicos');
+      if (!cont) return;
+      const wrappers = Array.prototype.slice.call(cont.querySelectorAll('.conv-campo-wrapper'));
+      const visibility = {};
+      const obligatorios = new Set();
+
+      wrappers.forEach(function (w) {
+        w.style.display = '';
+        w.style.opacity = '1';
+        w.style.pointerEvents = 'auto';
+        w.querySelectorAll('input,select,textarea').forEach(function (i) { i.disabled = false; });
+      });
+      cont.querySelectorAll('.conv-seccion-card').forEach(function (s) { s.style.display = ''; });
+
+      let saltarHasta = null;
+      let bloquearAbajo = false;
+
+      wrappers.forEach(function (w) {
+        const campoId = w.dataset.id;
+        const seccion = w.closest('.conv-seccion-card');
+        const secId = seccion ? seccion.dataset.sec : null;
+        let visible = true;
+        if (secId && visibility[secId] !== undefined) visible = visibility[secId];
+        if (visibility[campoId] !== undefined) visible = visibility[campoId];
+
+        if (bloquearAbajo || !visible || (saltarHasta && saltarHasta !== campoId)) {
+          if (!visible || (saltarHasta && saltarHasta !== campoId)) {
+            w.style.display = 'none';
+            if (!visible && secId && visibility[secId] === false) seccion.style.display = 'none';
+          } else {
+            w.style.opacity = '0.4';
+            w.style.pointerEvents = 'none';
+          }
+          w.querySelectorAll('input,select,textarea').forEach(function (i) {
+            i.disabled = true;
+            if (i.type === 'checkbox' || i.type === 'radio') i.checked = false;
+            else i.value = '';
+          });
+          if (saltarHasta === campoId) saltarHasta = null;
+          return;
+        }
+        if (saltarHasta === campoId) saltarHasta = null;
+
+        const controles = Array.prototype.slice.call(w.querySelectorAll('input,select,textarea'));
+        if (!controles.length) return;
+        const primero = controles[0];
+        const seleccionados = [];
+        if (primero.tagName === 'SELECT' && primero.classList.contains('conv-opcion') && primero.value) {
+          seleccionados.push(primero.options[primero.selectedIndex]);
+        } else if (primero.type === 'checkbox' || primero.type === 'radio') {
+          controles.forEach(function (i) { if (i.checked) seleccionados.push(i); });
+        }
+
+        seleccionados.forEach(function (target) {
+          let especiales = [];
+          try { especiales = JSON.parse(target.getAttribute('data-especiales') || '[]'); } catch (e) { especiales = []; }
+          especiales.forEach(function (regla) {
+            (regla.campos || []).forEach(function (id) {
+              if (regla.accion === 'ocultar' || regla.accion === 'ocultar_seccion') visibility[id] = false;
+              if (regla.accion === 'mostrar_seccion') visibility[id] = true;
+              if (regla.accion === 'requerir') obligatorios.add(id);
+            });
+          });
+          const destino = target.getAttribute('data-dest');
+          if (destino === 'Finalizar') bloquearAbajo = true;
+          else if (destino) saltarHasta = destino;
+        });
+
+        if (obligatorios.has(campoId) && !w.querySelector('.conv-req-dinamico')) {
+          const lbl = w.querySelector('.form-label');
+          if (lbl) lbl.innerHTML += ' <span class="text-danger conv-req-dinamico">*</span>';
+        }
+        if (w.dataset.req === 'true') bloquearAbajo = bloquearAbajo || !ConvocatoriasUI.campoLleno(w);
+      });
+
+      const btn = this.$('conv-btn-guardar');
+      let incompleto = false;
+      wrappers.forEach(function (w) {
+        if (w.style.display === 'none' || w.dataset.req !== 'true') return;
+        // Una respuesta con acción "Finalizar" deshabilita y limpia los campos
+        // inferiores; esos campos NO deben bloquear el guardado.
+        const primerControl = w.querySelector('input,select,textarea');
+        if (primerControl && primerControl.disabled) return;
+        if (!ConvocatoriasUI.campoLleno(w)) incompleto = true;
+      });
+      if (btn) btn.classList.toggle('disabled', incompleto);
+    },
+
+    normLimpia: function (valor) {
+      return String(valor == null ? '' : valor).trim().toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    },
+
+    esEtiquetaEstadoLlamada: function (etiqueta) {
+      return /\b(estado|estatus)\b[^a-z0-9]*\b(?:de\s*)?(?:la\s*)?llamada\b/
+        .test(this.normLimpia(etiqueta));
+    },
+
+    // SOLO el campo principal; excluye "...ESPECÍFICO" por el ancla $.
+    esCampoEstadoLlamadaPrincipal: function (etiqueta) {
+      return /^(estado|estatus)(?:\s+de)?\s*(?:la\s+)?llamada\s*[?:*]*$/
+        .test(this.normLimpia(etiqueta));
+    },
+
+    opcionesDeCampo: function (campo) {
+      let raw = campo && campo.opciones;
+      if (!raw || (Array.isArray(raw) && !raw.length)) {
+        raw = (campo && (campo.opcionesMultiples || campo.opciones_multiples ||
+          campo.valores || campo.items || campo.choices || campo.opcionesCascada)) || [];
+      }
+      // Briana guarda las opciones con saltos/IVR en campo.saltos[].opcion.
+      if ((!raw || (Array.isArray(raw) && !raw.length)) && campo && Array.isArray(campo.saltos)) {
+        raw = campo.saltos.map(function (s) { return s && s.opcion; });
+      }
+      if (typeof raw === 'string') {
+        return raw.split(/[\n;,|]+/).map(function (v) { return v.trim(); }).filter(Boolean);
+      }
+      if (!Array.isArray(raw)) return [];
+      return raw.map(function (o) {
+        if (o == null) return '';
+        if (typeof o === 'string') return o.trim();
+        return String(o.valor || o.value || o.label || o.nombre || o.etiqueta ||
+          o.texto || o.opcion || o.opcionMultiple || '').trim();
+      }).filter(Boolean);
+    },
+
+    esContactoEfectivo: function (valor) {
+      const v = this.normLimpia(valor);
+      if (!v) return false;
+      const negacion = /\b(no|sin|nunca|jamas|ni|rechazad|rechazo)\b[^.!?]{0,40}\b(convocad|confirm|contest|contact|particip|asist|acept|interes|efectiv)/;
+      if (negacion.test(v) || /fallid|fallo|equivocad|buzon|sin cobertura/.test(v)) return false;
+      return /convocad|otra organizacion|contacto efectivo|efectiv|confirmad|confirmo|contest|contact|positiv|interesad|interes|aceptad|acepto|asistir|participar|exitos/.test(v);
+    },
+
+    // Igual que en el servidor: para el panel, Pendiente también es contacto
+    // efectivo (contestó, falta completar), sin dejar de ser Pendiente.
+    esOpcionContactoEfectivo: function (valor) {
+      return this.esContactoEfectivo(valor) || /pendiente|por confirmar|reintentar/.test(this.normLimpia(valor));
+    },
+
+    esTextoNoParticipacion: function (valor) {
+      const v = this.normLimpia(valor);
+      return /no\s+pueden?\s+participar|no\s+puede\s+participar|no\s+particip|no\s+pueden?\s+asistir|no\s+asist|no\s+acept|no\s+interes|rechazad|rechazo/.test(v);
+    },
+
+    esEfectivoConfigurado: function (valor) {
+      const v = this.normLimpia(valor);
+      if (!v) return false;
+      return (this.ESTADOS_EFECTIVOS || []).some(function (e) {
+        return ConvocatoriasUI.normLimpia(e) === v;
+      });
+    },
+
+    esEfectivoPara: function (valor) {
+      return Array.isArray(this.ESTADOS_EFECTIVOS)
+        ? this.esEfectivoConfigurado(valor)
+        : this.esContactoEfectivo(valor);
+    },
+
+    estatusCanonico: function (estatus) {
+      const e = this.normLimpia(estatus);
+      if (!e) return '';
+      if (this.esEfectivoPara(e)) return 'Exitosa';
+      if (this.esTextoNoParticipacion(e) ||
+          /fallid|fallo|no contesta|equivocad|no participa|no convocad|sin convocatoria|no acept|no interes|rechazad|rechazo|buzon|sin cobertura/.test(e)) return 'Fallida';
+      if (/pendiente|por confirmar|reintentar/.test(e)) return 'Pendiente';
+      return 'Pendiente';
+    },
+
+    estatusDesdeValores: function (valores, fallback) {
+      const datos = valores || this.valoresFormulario();
+      let principal = '';
+      let amplio = '';
+      Object.keys(datos).forEach(function (k) {
+        const valor = datos[k] == null ? '' : String(datos[k]).trim();
+        if (!valor) return;
+        if (ConvocatoriasUI.esCampoEstadoLlamadaPrincipal(k)) principal = valor;
+        else if (ConvocatoriasUI.esEtiquetaEstadoLlamada(k) && !amplio) amplio = valor;
+      });
+      const v = this.normLimpia(principal || amplio);
+      const definido = (this.CAMPOS || []).some(function (c) {
+        return ConvocatoriasUI.esEtiquetaEstadoLlamada(c.label || c.nombre);
+      });
+      const previo = fallback == null ? this.ESTATUS_ACTUAL : fallback;
+      if (!v) return this.estatusCanonico(previo) || (definido ? 'Pendiente' : '');
+      if (/pendiente|por confirmar|sin confirmar|reintentar/.test(v)) return 'Pendiente';
+      if (this.esEfectivoPara(v)) return 'Exitosa';
+       if (this.esTextoNoParticipacion(v) ||
+           /fallid|fallo|no contesta|equivocad|no participa|no convocad|sin convocatoria|no acept|no interes|rechazad|rechazo|buzon|sin cobertura/.test(v)) return 'Fallida';
+      return definido ? 'Pendiente' : '';
+    },
+
+    actualizarEstadoLlamada: function (estatus) {
+      const e = this.estatusCanonico(estatus || this.estatusDesdeValores());
+      const badge = this.$('conv-estatus-badge');
+      if (badge) {
+        badge.textContent = e || 'Sin estado';
+        badge.className = 'badge ' + (e === 'Exitosa' ? 'bg-success' : e === 'Fallida' ? 'bg-danger' : 'bg-warning text-dark');
+      }
+      const fichaBadge = this.$('conv-ficha-estatus');
+      if (fichaBadge) fichaBadge.textContent = e || 'Sin estado';
+
+      const bloque = this.$('conv-reintento-block');
+      const esPendiente = e === 'Pendiente';
+      if (bloque) bloque.classList.toggle('d-none', !esPendiente);
+      if (!esPendiente) {
+        const f = this.$('conv-reintento-fecha');
+        const h = this.$('conv-reintento-hora');
+        if (f) f.value = '';
+        if (h) h.value = '';
+      }
+      return e;
+    },
+
+    fechaLocalISO: function (fecha) {
+      const d = fecha || new Date();
+      return new Date(d.getTime() - (d.getTimezoneOffset() * 60000)).toISOString().slice(0, 10);
+    },
+
+    autoAgendar: function () {
+      const ahora = new Date();
+      const cita = new Date(ahora.getTime() + (30 * 60 * 1000));
+      // Si "ahora + 30 min" cruza la medianoche, se mantiene dentro del mismo día.
+      if (this.fechaLocalISO(cita) !== this.fechaLocalISO(ahora)) {
+        cita.setHours(23, 59, 0, 0);
+      }
+      const hh = String(cita.getHours()).padStart(2, '0');
+      const mm = String(cita.getMinutes()).padStart(2, '0');
+      return { fecha: this.fechaLocalISO(cita), hora: hh + ':' + mm };
+    },
+
+    numeroSuma: function (valor) {
+      const limpio = String(valor == null ? '' : valor).replace(/[^0-9]/g, '');
+      return limpio ? parseInt(limpio, 10) : 0;
+    },
+
+    actualizarIndicadoresSuma: function () {
+      const cont = this.$('conv-campos-dinamicos');
+      if (!cont) return;
+      cont.querySelectorAll('.conv-suma-total').forEach(function (total) {
+        const wrapper = total.closest('.conv-campo-wrapper');
+        if (!wrapper) return;
+        const items = Array.prototype.slice.call(wrapper.querySelectorAll('.conv-suma-item'));
+        const suma = items.reduce(function (acc, i) { return acc + ConvocatoriasUI.numeroSuma(i.value); }, 0);
+        const esperado = ConvocatoriasUI.numeroSuma(total.value);
+        const ind = wrapper.querySelector('.conv-suma-indicador');
+        if (!ind) return;
+        ind.textContent = 'Suma: ' + suma + ' / Total: ' + esperado +
+          (esperado && suma !== esperado ? ' · No coincide' : '');
+        ind.classList.toggle('text-danger', !!esperado && suma !== esperado);
+        ind.classList.toggle('text-success', !!esperado && suma === esperado);
+      });
+    },
+
+    validarGruposSuma: function () {
+      const cont = this.$('conv-campos-dinamicos');
+      let ok = true;
+      let mensaje = '';
+      if (!cont) return { ok: ok, mensaje: mensaje };
+
+      cont.querySelectorAll('.conv-suma-total').forEach(function (total) {
+        const wrapper = total.closest('.conv-campo-wrapper');
+        if (!wrapper || wrapper.style.display === 'none') return;
+
+        const items = Array.prototype.slice.call(wrapper.querySelectorAll('.conv-suma-item'))
+          .filter(function (i) { return !i.disabled; });
+        const etiqueta = total.dataset.label || 'el total';
+        const esperado = ConvocatoriasUI.numeroSuma(total.value);
+        const suma = items.reduce(function (acc, i) { return acc + ConvocatoriasUI.numeroSuma(i.value); }, 0);
+
+        if (!String(total.value || '').trim()) {
+          if (ok) mensaje = 'Escribe el total en "' + etiqueta + '".';
+          ok = false;
+          return;
+        }
+        if (!items.length) {
+          if (ok) mensaje = 'El bloque "' + etiqueta + '" no tiene ítems configurados.';
+          ok = false;
+          return;
+        }
+        if (items.some(function (i) { return !String(i.value || '').trim(); })) {
+          if (ok) mensaje = 'Completa todos los ítems de "' + etiqueta + '".';
+          ok = false;
+          return;
+        }
+        if (suma !== esperado) {
+          if (ok) mensaje = 'La suma de los ítems (' + suma + ') debe ser igual al total (' + esperado + ') en "' + etiqueta + '".';
+          ok = false;
+        }
+      });
+
+      return { ok: ok, mensaje: mensaje };
+    },
+
+    campoLleno: function (wrapper) {
+      const controles = Array.prototype.slice.call(wrapper.querySelectorAll('input,select,textarea'));
+      if (!controles.length) return true;
+      if (wrapper.querySelector('.conv-suma-total')) {
+        const controlesSuma = Array.prototype.slice.call(wrapper.querySelectorAll('[data-label]'));
+        return controlesSuma.length > 0 && controlesSuma.every(function (i) {
+          return String(i.value || '').trim() !== '';
+        });
+      }
+      const primero = controles[0];
+      if (primero.type === 'checkbox' || primero.type === 'radio') {
+        return controles.some(function (i) { return i.checked; });
+      }
+      if (primero.tagName === 'SELECT') return !!primero.value;
+      return String(primero.value || '').trim() !== '';
+    },
+
+    valoresFormulario: function () {
+      const cont = this.$('conv-campos-dinamicos');
+      const valores = {};
+      if (!cont) return valores;
+      cont.querySelectorAll('.conv-campo-wrapper').forEach(function (w) {
+        if (w.style.display === 'none') return;
+        const campo = ConvocatoriasUI.CAMPOS.find(function (c) { return c.id === w.dataset.id; });
+        if (!campo || campo.tipo === 'guion') return;
+        if (campo.tipo === 'suma_validada') {
+          const totalSuma = w.querySelector('.conv-suma-total');
+          if (totalSuma && totalSuma.disabled) return;
+          w.querySelectorAll('[data-label]').forEach(function (i) {
+            if (!i.disabled && i.value) valores[i.dataset.label] = i.value;
+          });
+          return;
+        }
+        const controles = Array.prototype.slice.call(w.querySelectorAll('input,select,textarea'));
+        if (!controles.length) return;
+        const primero = controles[0];
+        if (primero.disabled) return;
+        let valor = '';
+        if (primero.type === 'checkbox' || primero.type === 'radio') {
+          valor = controles.filter(function (i) { return i.checked; }).map(function (i) { return i.value; }).join(', ');
+        } else if (controles.length > 1 && w.querySelector('[data-prefix]')) {
+          valor = (controles[0].value || '') + (controles[1].value || '');
+        } else {
+          valor = primero.value || '';
+        }
+        if (valor) valores[campo.label] = valor;
+      });
+      return valores;
+    },
+
+    actualizarFicha: function () {
+      const ctx = this.ACTUAL;
+      const ficha = this.$('conv-ficha-texto');
+      if (!ctx || !ficha) return;
+      const valores = this.valoresFormulario();
+      const fecha = (this.$('conv-fecha-convocatoria') || {}).value ||
+        ctx.fechaConvocatoria || this.fechaLocalISO(new Date());
+      const estatus = this.estatusDesdeValores(valores, this.ESTATUS_ACTUAL);
+      const em = this.EMOJI;
+      let texto = em.bandera + ' Convocatoria: ' + ctx.campana.nombre + '\n' +
+        'Fecha: ' + fecha + '\n\n' +
+        em.pin + ' Estado: ' + (this.$('conv-estado').value || '') + '\n' +
+        em.pin + ' Municipio: ' + (this.$('conv-municipio').value || '') + '\n' +
+        em.pin + ' Parroquia: ' + (this.$('conv-parroquia').value || '') + '\n' +
+        em.pin + ' Entidad / Comuna: ' + (this.$('conv-entidad').value || '') + '\n' +
+        em.pin + ' Responsable: ' + (this.$('conv-responsable').value || '') + ' | Tel: ' + (this.$('conv-telefono').value || '') + '\n\n' +
+        '--- DATOS REPORTADOS ---\n';
+      if (estatus !== 'Exitosa') {
+        texto += em.nota + ' Completa los campos marcados con ' + this.FICHA_VACIO +
+          ' y devuelve esta ficha.\n';
+      }
+      this.camposParaFicha(this.CAMPOS || [], this.SECCIONES_ORIGINALES || []).forEach(function (c) {
+        if (!c.label || c.tipo === 'guion') return;
+        texto += ConvocatoriasUI.lineaFicha(c, valores[c.label] || '', true);
+        if (c.tipo === 'suma_validada') {
+          (c.items || []).forEach(function (item) {
+            const valorItem = valores[item] || ConvocatoriasUI.FICHA_VACIO;
+            texto += '* ' + item + ': ' + valorItem + '\n';
+          });
+        }
+      });
+      ficha.value = texto.replace(/\n{3,}/g, '\n\n').trim();
+      this.actualizarEstadoLlamada(estatus);
+
+      const campoSuma = ctx.campoSuma || '';
+      const caja = this.$('conv-total-box');
+      if (caja) {
+        const tiene = !!(campoSuma && valores[campoSuma]);
+        caja.classList.toggle('d-none', !tiene);
+        if (tiene) this.$('conv-total-valor').innerText = parseFloat(String(valores[campoSuma]).replace(',', '.')) || 0;
+      }
+    },
+
+    /** Repara texto que llegó como UTF-8 interpretado en Latin-1 (ðŸ‡»ðŸ‡ª). */
+    textoUTF8Seguro: function (texto) {
+      let s = String(texto == null ? '' : texto);
+      const patron = /(Ã|Â|ð|Ÿ|â|€|œ||ž|ï¿½)/;
+      for (let intento = 0; intento < 3 && patron.test(s); intento++) {
+        try {
+          const bytes = new Uint8Array(Array.from(s).map(function (c) {
+            return c.charCodeAt(0) & 0xFF;
+          }));
+          const reparado = new TextDecoder('utf-8').decode(bytes);
+          if (reparado === s) break;
+          s = reparado;
+        } catch (e) {
+          try {
+            const reparado = decodeURIComponent(escape(s));
+            if (reparado === s) break;
+            s = reparado;
+          } catch (e2) { break; }
+        }
+      }
+      return s;
+    },
+
+    copiarTexto: function (texto) {
+      texto = this.textoUTF8Seguro(texto);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(texto).then(function () { ConvocatoriasUI.toast('Copiado al portapapeles', 'success'); });
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = texto;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        this.toast('Copiado al portapapeles', 'success');
+      }
+    },
+
+    copiarFicha: function () { this.copiarTexto(this.$('conv-ficha-texto').value); },
+
+    enviarWhatsApp: function () {
+      const numero = this.numeroWhatsApp(this.$('conv-telefono').value || '');
+      if (!numero) { this.toast('Ingresa un teléfono válido.', 'warning'); return; }
+      const url = this.urlWhatsAppSegura(this.$('conv-ficha-texto').value, numero);
+      if (url) window.open(url, '_blank', 'noopener');
+    },
+
+    /** Abre la ficha actual en el WhatsApp personal configurado por el admin. */
+    enviarFichaAPersonal: function () {
+      if (!this.esAdmin()) {
+        this.toast('Esta acción es solo para admin/analista.', 'error');
+        return;
+      }
+      const numero = this.numeroWhatsApp((this.ACTUAL || {}).wsPersonal || '');
+      if (!numero) {
+        this.toast('Configura el WhatsApp personal en Editar campaña → Modo Convocatoria.', 'warning');
+        return;
+      }
+      const url = this.urlWhatsAppSegura(this.$('conv-ficha-texto').value || '', numero);
+      if (url) window.open(url, '_blank', 'noopener');
+    },
+
+    /** Prepara todas las fichas filtradas y abre la primera en el WS personal. */
+    enviarLotePersonal: function () {
+      if (!this.esAdmin()) {
+        this.toast('Esta acción es solo para admin/analista.', 'error');
+        return;
+      }
+      const nombre = this.nombreCampana();
+      if (!nombre) { this.toast('Selecciona una campaña.', 'warning'); return; }
+      if (!this.numeroWhatsApp((this.ACTUAL || {}).wsPersonal || '')) {
+        this.toast('Configura el WhatsApp personal en Editar campaña → Modo Convocatoria.', 'warning');
+        return;
+      }
+      const self = this;
+      // Se abre antes del RPC para no perder la ventana por el bloqueo de popups.
+      const win = window.open('', '_blank');
+      this.rpc('convocarObtenerFichasParaPersonal', [
+        nombre,
+        (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : ''),
+        this.filtros()
+      ], function (res) {
+        if (!res || !res.ok) {
+          if (win) win.close();
+          self.toast('Error: ' + ((res && res.error) || 'No se pudieron preparar las fichas.'), 'error');
+          return;
+        }
+        const numero = self.numeroWhatsApp(res.numeroPersonal || (self.ACTUAL || {}).wsPersonal || '');
+        if (!numero) {
+          if (win) win.close();
+          self.toast('El número personal no es válido.', 'error');
+          return;
+        }
+        if (!(res.items || []).length) {
+          if (win) win.close();
+          self.toast('No hay fichas para enviar con los filtros activos.', 'warning');
+          return;
+        }
+        self.LOTE_WS = { numero: numero, items: res.items, idx: 0 };
+        const modal = self.$('conv-modal-lote-ws');
+        if (modal && modal.parentElement !== document.body) document.body.appendChild(modal);
+        if (modal) bootstrap.Modal.getOrCreateInstance(modal).show();
+        self.abrirFichaLote(win);
+      });
+    },
+
+    /** Abre la ficha vigente del lote y refresca el contador. */
+    abrirFichaLote: function (win) {
+      const lote = this.LOTE_WS;
+      if (!lote) return;
+      const item = lote.items[lote.idx];
+      const info = this.$('conv-lote-ws-info');
+      const area = this.$('conv-lote-ws-texto');
+      const boton = this.$('conv-lote-ws-siguiente');
+
+      if (!item) {
+        if (info) info.innerText = 'Lote terminado: ' + lote.items.length + ' fichas abiertas.';
+        if (area) area.value = '';
+        if (boton) boton.disabled = true;
+        return;
+      }
+      if (info) {
+        info.innerText = 'Ficha ' + (lote.idx + 1) + ' de ' + lote.items.length +
+          ' · ' + (item.responsable || 'Sin responsable') +
+          ' · ' + (item.estado || '') + ' · ' + (item.estatus || '');
+      }
+      if (area) area.value = item.texto || '';
+      if (boton) boton.disabled = false;
+
+      const url = this.urlWhatsAppSegura(item.texto || '', lote.numero);
+      if (!url) return;
+      if (win) {
+        try { win.opener = null; } catch (e) { /* ignorar */ }
+        win.location.href = url;
+      } else {
+        window.open(url, '_blank', 'noopener');
+      }
+    },
+
+    siguienteFichaPersonal: function () {
+      const lote = this.LOTE_WS;
+      if (!lote) return;
+      if (lote.idx >= lote.items.length - 1) {
+        this.abrirFichaLote(null);
+        this.toast('Lote terminado: ' + lote.items.length + ' fichas.', 'success');
+        return;
+      }
+      lote.idx++;
+      this.abrirFichaLote();
+    },
+
+    /** Obtiene del servidor la ficha definitiva de una gestión exitosa. */
+    fichaGestionRemota: function (idx, callback) {
+      const nombre = this.nombreCampana();
+      const fila = this.FILAS[idx];
+      if (!nombre || !fila || typeof callback !== 'function') return;
+      const self = this;
+      this.rpc('convocarObtenerFichaGestion', [
+        nombre,
+        fila._id || String(fila._idx),
+        (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '')
+      ], function (res) {
+        if (!res || !res.ok) {
+          self.toast('No se pudo obtener la ficha: ' + ((res && res.error) || ''), 'error');
+          callback(null);
+          return;
+        }
+        callback(res);
+      }, function (e) {
+        self.toast('Error al obtener la ficha: ' + (e && e.message ? e.message : e), 'error');
+        callback(null);
+      });
+    },
+
+    verFichaGestion: function (idx) {
+      this.fichaGestionRemota(idx, function (res) {
+        if (!res) return;
+        let modal = document.getElementById('conv-modal-ficha-solo');
+        if (!modal) {
+          modal = document.createElement('div');
+          modal.id = 'conv-modal-ficha-solo';
+          modal.className = 'modal fade';
+          modal.tabIndex = -1;
+          modal.innerHTML =
+            '<div class="modal-dialog modal-lg">' +
+            '<div class="modal-content">' +
+            '<div class="modal-header"><h5 class="modal-title">Ficha de la gestión</h5>' +
+            '<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>' +
+            '<div class="modal-body">' +
+            '<textarea id="conv-ficha-solo-texto" class="form-control" rows="16" readonly></textarea>' +
+            '</div>' +
+            '<div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button></div>' +
+            '</div></div>';
+          document.body.appendChild(modal);
+        }
+        const area = document.getElementById('conv-ficha-solo-texto');
+        if (area) area.value = res.texto || '';
+        bootstrap.Modal.getOrCreateInstance(modal).show();
+      });
+    },
+
+    copiarFichaGestion: function (idx) {
+      this.fichaGestionRemota(idx, function (res) {
+        if (res) ConvocatoriasUI.copiarTexto(res.texto);
+      });
+    },
+
+    idSeguro: function (valor) {
+      return String(valor == null ? '' : valor).replace(/[^A-Za-z0-9_-]/g, '_');
+    },
+
+    prefijosVE: function () {
+      try {
+        if (typeof PREFIJOS_VE !== 'undefined' && PREFIJOS_VE &&
+            PREFIJOS_VE.movil && PREFIJOS_VE.fijo) {
+          return PREFIJOS_VE;
+        }
+      } catch (e) { /* usar respaldo */ }
+      return this.PREFIJOS_RESPALDO;
+    },
+
+    /** Igual que el nativo: al escribir/pegar el número completo, ubica el prefijo solo. */
+    procesarTelefonoVE: function (input, selectId) {
+      if (!input) return;
+      let val = String(input.value || '').replace(/\D/g, '');
+      const sel = this.$(selectId);
+
+      if (val.length >= 10) {
+        const cuerpo = val.slice(-7);
+        const prefijo = '0' + val.slice(0, -7).slice(-3);
+        if (sel && Array.prototype.some.call(sel.options, function (o) { return o.value === prefijo; })) {
+          sel.value = prefijo;
+          val = cuerpo;
+        }
+      }
+
+      if (val.length > 7) {
+        val = (val.charAt(0) === '0' || val.slice(0, 2) === '58')
+          ? val.slice(0, 12)
+          : val.slice(0, 7);
+      }
+
+      input.value = val;
+      this.actualizarFicha();
+      this.aplicarReglas();
+    },
+
+    numeroWhatsApp: function (telefono) {
+      let d = String(telefono || '').replace(/\D/g, '');
+      if (!d) return '';
+      if (d.length === 11 && d.charAt(0) === '0') d = '58' + d.slice(1);
+      else if (d.length === 10) d = '58' + d;
+      else if (d.length === 12 && d.indexOf('58') === 0) d = d;
+      else if (d.length > 12) d = '58' + d.slice(-10);
+      return d;
+    },
+
+    esMovil: function () {
+      try {
+        if (navigator.userAgentData && typeof navigator.userAgentData.mobile === 'boolean') {
+          return navigator.userAgentData.mobile;
+        }
+      } catch (e) { /* ignorar */ }
+      return /Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(navigator.userAgent || '');
+    },
+
+    urlWhatsAppSegura: function (texto, numero) {
+      if (!numero) return '';
+      const q = encodeURIComponent(this.textoUTF8Seguro(texto));
+      return this.esMovil()
+        ? 'whatsapp://send?phone=' + numero + '&text=' + q
+        : 'https://web.whatsapp.com/send?phone=' + numero + '&text=' + q;
+    },
+
+    urlWhatsAppDesdeRespuesta: function (res, numero) {
+      const urls = (res && res.urlsWhatsApp) || {};
+      if (this.esMovil()) return urls.movil || urls.api || urls.web || (res && res.urlWhatsApp) || '';
+      return urls.web || (res && res.urlWhatsApp) || urls.api || '';
+    },
+
+    enviarFichaWhatsApp: function (idx) {
+      const self = this;
+      // Se abre de forma síncrona para evitar el bloqueo de ventanas emergentes.
+      const win = window.open('', '_blank');
+      this.fichaGestionRemota(idx, function (res) {
+        if (!res) { if (win) win.close(); return; }
+        const fila = self.FILAS[idx] || {};
+        const numero = self.numeroWhatsApp(res.telefono || fila._telefono || '');
+        if (!numero) {
+          if (win) win.close();
+          self.toast('El registro no tiene teléfono válido para WhatsApp.', 'warning');
+          return;
+        }
+        const texto = self.textoUTF8Seguro(res.texto);
+        // El servidor ya codificó la URL en UTF-8; el fallback es solo compatibilidad.
+        const url = self.urlWhatsAppDesdeRespuesta(res, numero) ||
+          self.urlWhatsAppSegura(texto, numero);
+        if (win) {
+          try { win.opener = null; } catch (e) { /* ignorar */ }
+          win.location.href = url;
+        } else {
+          window.open(url, '_blank', 'noopener');
+        }
+      });
+    },
+
+    guardarGestion: function () {
+      const nombre = this.nombreCampana();
+      if (!nombre || !this.REGISTRO) return;
+      const self = this;
+      const campos = this.valoresFormulario();
+      const validacionSuma = this.validarGruposSuma();
+      if (!validacionSuma.ok) { this.toast(validacionSuma.mensaje, 'error'); return; }
+
+      const estatus = this.estatusDesdeValores(campos, this.ESTATUS_ACTUAL);
+      // El cierre definitivo se decide por opción (incluye el campo ESPECÍFICO),
+      // no por el estatus. Un Pendiente definitivo no pide agenda.
+      const cierreDefinitivo = this.cierreDefinitivoDesdeValores(campos);
+      const requiereAgenda = estatus === 'Pendiente' && !cierreDefinitivo;
+      let reintentoFecha = requiereAgenda ? ((this.$('conv-reintento-fecha') || {}).value || '') : '';
+      let reintentoHora = requiereAgenda ? ((this.$('conv-reintento-hora') || {}).value || '') : '';
+      let autoAplicado = false;
+
+      if (requiereAgenda && (!reintentoFecha || !reintentoHora)) {
+        const acepta = window.confirm(
+          'La llamada quedó Pendiente y no completaste la agenda de reintento.\n\n' +
+          'Si confirmas, el sistema la agenda automáticamente para llamar dentro de 30 minutos el mismo día.\n\n' +
+          '¿Deseas agendarla automáticamente?'
+        );
+        if (!acepta) {
+          this.toast('Agenda la fecha y hora del reintento para poder guardar.', 'warning');
+          return;
+        }
+        const auto = this.autoAgendar();
+        reintentoFecha = auto.fecha;
+        reintentoHora = auto.hora;
+        autoAplicado = true;
+        const inputFecha = this.$('conv-reintento-fecha');
+        const inputHora = this.$('conv-reintento-hora');
+        if (inputFecha) inputFecha.value = reintentoFecha;
+        if (inputHora) inputHora.value = reintentoHora;
+        this.actualizarFicha();
+      }
+
+      if (requiereAgenda) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(reintentoFecha)) {
+          this.toast('La llamada quedó Pendiente: indica la fecha en que se debe volver a llamar.', 'error');
+          return;
+        }
+        if (!/^\d{1,2}:\d{2}$/.test(reintentoHora)) {
+          this.toast('La llamada quedó Pendiente: indica la hora en que se debe volver a llamar.', 'error');
+          return;
+        }
+      }
+
+      const payload = {
+        idGestion: this.ID_GESTION || '',
+        idRegistro: this.REGISTRO._id || String(this.REGISTRO._idx),
+        codigoCom: this.REGISTRO.CODIGO_COM || this.REGISTRO._codigoCom || '',
+        estado: this.$('conv-estado').value,
+        municipio: this.$('conv-municipio').value,
+        parroquia: this.$('conv-parroquia').value,
+        entidad: this.$('conv-entidad').value,
+        responsable: this.$('conv-responsable').value,
+        telefono: this.$('conv-telefono').value,
+        fechaConvocatoria: (this.$('conv-fecha-convocatoria') || {}).value || '',
+        reintentoFecha: reintentoFecha,
+        reintentoHora: reintentoHora,
+        autoAgendar: autoAplicado,
+        cierreDefinitivo: cierreDefinitivo,
+        campos: campos
+      };
+      const btn = this.$('conv-btn-guardar');
+      btn.disabled = true;
+      this.rpc('convocarGuardarGestion', [nombre, (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : ''), payload], function (res) {
+        btn.disabled = false;
+        if (!res || !res.ok) { self.toast('No se pudo guardar: ' + ((res && res.error) || ''), 'error'); return; }
+        self.ID_GESTION = res.idGestion;
+        self.ESTATUS_ACTUAL = estatus;
+        const fechaFinal = res.reintentoFecha || reintentoFecha;
+        const horaFinal = res.reintentoHora || reintentoHora;
+        if (res.autoAgendado && requiereAgenda) {
+          const inputFecha = self.$('conv-reintento-fecha');
+          const inputHora = self.$('conv-reintento-hora');
+          if (inputFecha) inputFecha.value = fechaFinal;
+          if (inputHora) inputHora.value = horaFinal;
+          self.actualizarFicha();
+        }
+        self.toast(
+          res.cierreDefinitivo
+            ? 'Gestión guardada. Registro cerrado definitivamente: no se volverá a llamar.'
+            : (requiereAgenda
+              ? (res.autoAgendado ? 'Reintento agendado automáticamente para ' : 'Reintento agendado para ') +
+                fechaFinal + ' ' + horaFinal + '.'
+              : 'Gestión guardada correctamente.'),
+          'success'
+        );
+        // El backend ya liberó la reserva al guardar; no hacemos RPC extra.
+        self.limpiarReservaLocal();
+        bootstrap.Modal.getInstance(self.$('conv-modal-gestion')).hide();
+        self.recargarTabla(true);
+        self.cargarAgenda(true);
+      }, function (e) {
+        btn.disabled = false;
+        self.toast('Error al guardar: ' + e.message, 'error');
+      });
+    },
+
+    // -------------------------------------------------------------- directorio
+    subirDirectorio: function () {
+      if (!this.esAdmin()) { this.toast('Acceso no autorizado: carga de directorio solo para admin/analista.', 'error'); return; }
+      const nombre = this.nombreCampana();
+      const input = this.$('conv-input-directorio');
+      if (!nombre || !input || !input.files || !input.files.length) {
+        this.toast('Selecciona un archivo de directorio.', 'warning');
+        return;
+      }
+      const archivo = input.files[0];
+      const self = this;
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        let matriz = [];
+        try {
+          if (typeof XLSX !== 'undefined') {
+            const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+            const ws = wb.Sheets[wb.SheetNames[0]];
+            matriz = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+          } else {
+            const texto = new TextDecoder().decode(e.target.result);
+            matriz = self.parsearCsv(texto);
+          }
+        } catch (err) {
+          self.toast('No se pudo leer el archivo: ' + err.message, 'error');
+          return;
+        }
+        self.rpc('convocarGuardarDirectorio', [nombre, matriz, (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '')], function (res) {
+          if (!res || !res.ok) { self.toast('Error: ' + ((res && res.error) || ''), 'error'); return; }
+          self.toast('Directorio cargado: ' + res.registros + ' registros.', 'success');
+          self.cambiarCampana();
+        });
+      };
+      reader.readAsArrayBuffer(archivo);
+    },
+
+    sincronizarEsquema: function () {
+      if (!this.esAdmin()) { this.toast('Acceso no autorizado: sincronización solo para admin/analista.', 'error'); return; }
+      const nombre = this.nombreCampana();
+      if (!nombre) { this.toast('Selecciona una campaña.', 'warning'); return; }
+      const self = this;
+      this.rpc('convocarSincronizarEsquema', [nombre, (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '')], function (res) {
+        if (!res || !res.ok) { self.toast('Error: ' + ((res && res.error) || ''), 'error'); return; }
+        self.toast('Esquema sincronizado con el formulario.', 'success');
+        self.cambiarCampana();
+      });
+    },
+
+    // -------------------------------------------------------------- consolidado / auditoría
+    SEPARADOR_CONSOLIDADO: '\n\n────────────────────\n\n',
+
+    consolidado: function () {
+      if (!this.esAdmin()) { this.toast('Acceso no autorizado: consolidado solo para admin/analista.', 'error'); return; }
+      const nombre = this.nombreCampana();
+      if (!nombre) { this.toast('Selecciona una campaña.', 'warning'); return; }
+      const self = this;
+      this.rpc('convocarConsolidado', [nombre, (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : ''), this.filtros()], function (res) {
+        if (!res || res.error) {
+          self.toast('Error: ' + ((res && res.error) || ''), 'error');
+          return;
+        }
+        self.CONS_FICHAS = self.fichasDesdeRespuestaConsolidado(res);
+        self.CONS_INDICE = 0;
+        self.CONS_VISTA = 'todas';
+        self.$('conv-consolidado-texto').value = self.textoConsolidado(self.CONS_FICHAS, res.texto);
+        self.$('conv-consolidado-info').innerText =
+          self.CONS_FICHAS.length + ' fichas confirmadas (de la más antigua a la más reciente).';
+        const link = self.$('conv-consolidado-carpeta');
+        link.classList.toggle('d-none', !res.carpetaUrl);
+        if (res.carpetaUrl) link.href = res.carpetaUrl;
+        self.renderVistaConsolidado();
+        const modalCons = self.$('conv-modal-consolidado');
+        if (modalCons.parentElement !== document.body) document.body.appendChild(modalCons);
+        bootstrap.Modal.getOrCreateInstance(modalCons).show();
+      });
+    },
+
+    fichasDesdeRespuestaConsolidado: function (res) {
+      if (res && Array.isArray(res.fichas) && res.fichas.length) return res.fichas;
+      const texto = String((res && res.texto) || '');
+      if (!texto.trim()) return [];
+      return texto.split(this.SEPARADOR_CONSOLIDADO).map(function (t) {
+        return { texto: t, estatus: 'Exitosa' };
+      }).filter(function (f) { return !!String(f.texto || '').trim(); });
+    },
+
+    textoConsolidado: function (fichas, respaldo) {
+      const lista = (fichas || []).map(function (f) { return (f && f.texto) || ''; })
+        .filter(Boolean);
+      return lista.length ? lista.join(this.SEPARADOR_CONSOLIDADO) : String(respaldo || '');
+    },
+
+    cambiarVistaConsolidado: function (vista) {
+      this.CONS_VISTA = vista === 'diapositiva' ? 'diapositiva' : 'todas';
+      this.renderVistaConsolidado();
+    },
+
+    renderVistaConsolidado: function () {
+      const esSlide = this.CONS_VISTA === 'diapositiva';
+      const todas = this.$('conv-cons-todas');
+      const slide = this.$('conv-cons-diapositiva');
+      const controles = this.$('conv-cons-slide-controles');
+      const btnTodas = this.$('conv-cons-vista-todas');
+      const btnSlide = this.$('conv-cons-vista-diapositiva');
+      const btnEditar = this.$('conv-cons-slide-editar');
+      if (todas) todas.classList.toggle('d-none', esSlide);
+      if (slide) slide.classList.toggle('d-none', !esSlide);
+      if (controles) controles.classList.toggle('d-none', !esSlide);
+      if (btnTodas) btnTodas.classList.toggle('active', !esSlide);
+      if (btnSlide) btnSlide.classList.toggle('active', esSlide);
+      if (btnEditar) btnEditar.classList.toggle('d-none', !esSlide || !this.esAdmin());
+      if (esSlide) this.renderSlideConsolidado();
+    },
+
+    fichaConsolidadoActual: function () {
+      if (!this.CONS_FICHAS.length) return null;
+      if (this.CONS_INDICE < 0) this.CONS_INDICE = 0;
+      if (this.CONS_INDICE >= this.CONS_FICHAS.length) this.CONS_INDICE = this.CONS_FICHAS.length - 1;
+      return this.CONS_FICHAS[this.CONS_INDICE] || null;
+    },
+
+    renderSlideConsolidado: function () {
+      const cont = this.$('conv-cons-slide-contenido');
+      const contador = this.$('conv-cons-slide-contador');
+      const ficha = this.fichaConsolidadoActual();
+      if (cont) cont.innerText = ficha ? (ficha.texto || '') : 'No hay fichas con los filtros activos.';
+      if (contador) {
+        contador.innerText = this.CONS_FICHAS.length
+          ? 'Ficha ' + (this.CONS_INDICE + 1) + ' de ' + this.CONS_FICHAS.length
+          : 'Ficha 0 de 0';
+      }
+      const btnEditar = this.$('conv-cons-slide-editar');
+      if (btnEditar) {
+        btnEditar.classList.toggle('d-none', !ficha || !ficha.idGestion || !this.esAdmin());
+      }
+    },
+
+    moverSlideConsolidado: function (delta) {
+      if (!this.CONS_FICHAS.length) return;
+      this.CONS_INDICE += delta;
+      if (this.CONS_INDICE < 0) this.CONS_INDICE = this.CONS_FICHAS.length - 1;
+      if (this.CONS_INDICE >= this.CONS_FICHAS.length) this.CONS_INDICE = 0;
+      this.renderSlideConsolidado();
+    },
+
+    copiarConsolidado: function () { this.copiarTexto(this.$('conv-consolidado-texto').value); },
+
+    // -------------------------------------------------------------- edición admin de exitosas
+    editarFichaConsolidado: function () {
+      if (!this.esAdmin()) {
+        this.toast('Acceso no autorizado: editar fichas es solo para admin/analista.', 'error');
+        return;
+      }
+      const ficha = this.fichaConsolidadoActual();
+      if (!ficha || !ficha.idGestion) {
+        this.toast('Esta ficha no tiene un ID de gestión editable.', 'warning');
+        return;
+      }
+      const self = this;
+      this.rpc('convocarObtenerGestionParaEditar', [
+        this.nombreCampana(),
+        (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : ''),
+        ficha.idGestion
+      ], function (res) {
+        if (!res || !res.ok) {
+          self.toast('Error: ' + ((res && res.error) || 'No se pudo cargar la gestión.'), 'error');
+          return;
+        }
+        self.EDICION = res;
+        self.renderEditorExitosa(res);
+        const modal = self.$('conv-modal-editar-exitosa');
+        if (modal.parentElement !== document.body) document.body.appendChild(modal);
+        bootstrap.Modal.getOrCreateInstance(modal).show();
+      });
+    },
+
+    renderEditorExitosa: function (res) {
+      const g = res.gestion || {};
+      const set = function (id, valor) {
+        const el = ConvocatoriasUI.$(id);
+        if (el) el.value = valor == null ? '' : valor;
+      };
+      set('conv-editar-estado', g['Estado']);
+      set('conv-editar-municipio', g['Municipio']);
+      set('conv-editar-parroquia', g['Parroquia']);
+      set('conv-editar-entidad', g['Entidad / Comuna']);
+      set('conv-editar-responsable', g['Responsable']);
+      set('conv-editar-fecha-convocatoria', res.fechaConvocatoria || g['Fecha_Convocatoria'] || '');
+      const info = this.$('conv-editar-info');
+      if (info) {
+        info.innerText = res.idGestion + ' · ' + (g['Responsable'] || '') +
+          ' · ' + (g['Estado'] || '') + ' / ' + (g['Municipio'] || '') +
+          ' · El estatus permanece Exitosa y se actualiza la misma fila.';
+      }
+
+      const cont = this.$('conv-editar-campos');
+      if (!cont) return;
+      const campos = (this.ACTUAL && this.ACTUAL.campos) || res.campos || [];
+      const self = this;
+      const html = campos.map(function (c) {
+        if (!c || !c.label || c.tipo === 'guion') return '';
+        const etiqueta = self.esc(c.label);
+        const valor = g[c.label] == null ? '' : String(g[c.label]);
+        const atrib = 'data-edit-label="' + etiqueta + '"';
+
+        if (c.tipo === 'suma_validada') {
+          const items = Array.isArray(c.items) ? c.items : [];
+          return '<div class="card conv-seccion-card mb-2 conv-edit-suma" data-label="' + etiqueta + '">' +
+            '<div class="card-header py-1"><h6 class="mb-0 small fw-bold text-primary">' + etiqueta + '</h6></div>' +
+            '<div class="card-body py-2">' +
+              '<label class="form-label small mb-1">Total</label>' +
+              '<input type="text" inputmode="numeric" class="form-control form-control-sm conv-edit-suma-total" ' + atrib +
+                ' value="' + self.esc(valor) + '" oninput="this.value=this.value.replace(/[^0-9]/g,\'\')">' +
+              items.map(function (item, idx) {
+                return '<div class="mt-2">' +
+                  '<label class="form-label small mb-1">' + self.esc(item) + '</label>' +
+                  '<input type="text" inputmode="numeric" class="form-control form-control-sm conv-edit-suma-item" ' +
+                    'data-edit-label="' + self.esc(item) + '" value="' + self.esc(g[item] == null ? '' : g[item]) + '" ' +
+                    'oninput="this.value=this.value.replace(/[^0-9]/g,\'\')">' +
+                '</div>';
+              }).join('') +
+              '<div class="small mt-2 conv-edit-suma-indicador text-muted"></div>' +
+            '</div></div>';
+        }
+
+        if (c.tipo === 'radio' || c.tipo === 'checkbox') {
+          const seleccionados = valor.split(',').map(function (v) { return v.trim(); });
+          return '<div class="conv-campo-wrapper mb-2" data-label="' + etiqueta + '">' +
+            '<label class="form-label small fw-bold">' + etiqueta + '</label>' +
+            '<div class="d-flex flex-wrap gap-3 mt-1">' + (c.opciones || []).map(function (o, i) {
+              const checked = seleccionados.indexOf(String(o)) !== -1 ? ' checked' : '';
+              return '<div class="form-check">' +
+                '<input class="form-check-input" type="' + c.tipo + '" id="convedit_' + self.idSeguro(c.id) + '_' + i + '" ' +
+                  'value="' + self.esc(o) + '"' + atrib + checked + '>' +
+                '<label class="form-check-label small" for="convedit_' + self.idSeguro(c.id) + '_' + i + '">' + self.esc(o) + '</label>' +
+              '</div>';
+            }).join('') + '</div></div>';
+        }
+
+        if (c.tipo === 'select_busqueda' || c.tipo === 'cascada') {
+          let opciones = [];
+          if (c.tipo === 'cascada') {
+            opciones = (c.saltos || []).map(function (s) { return s.opcion; });
+          } else {
+            const pestana = c.nombrePestana || 'Estados';
+            const col = parseInt(c.fuenteTerritorio || '0', 10);
+            const raw = (window.FUENTES_DATOS && window.FUENTES_DATOS[pestana]) || window.ESTADOS_DATA || [];
+            opciones = Array.from(new Set(raw.map(function (r) { return r[col]; }).filter(Boolean))).sort();
+          }
+          if (valor && opciones.indexOf(valor) === -1) opciones.unshift(valor);
+          return '<div class="conv-campo-wrapper mb-2" data-label="' + etiqueta + '">' +
+            '<label class="form-label small fw-bold">' + etiqueta + '</label>' +
+            '<select class="form-select form-select-sm" ' + atrib + '>' +
+              '<option value="">Seleccione…</option>' + opciones.map(function (o) {
+                return '<option value="' + self.esc(o) + '"' + (String(o) === valor ? ' selected' : '') + '>' + self.esc(o) + '</option>';
+              }).join('') + '</select></div>';
+        }
+
+        if (c.tipo === 'textarea') {
+          return '<div class="conv-campo-wrapper mb-2" data-label="' + etiqueta + '">' +
+            '<label class="form-label small fw-bold">' + etiqueta + '</label>' +
+            '<textarea rows="2" class="form-control form-control-sm" ' + atrib + '>' + self.esc(valor) + '</textarea></div>';
+        }
+
+        const type = c.tipo === 'fecha' ? 'date' : c.tipo === 'hora' ? 'time' : 'text';
+        return '<div class="conv-campo-wrapper mb-2" data-label="' + etiqueta + '">' +
+          '<label class="form-label small fw-bold">' + etiqueta + '</label>' +
+          '<input type="' + type + '" class="form-control form-control-sm" ' + atrib +
+            ' value="' + self.esc(valor) + '"></div>';
+      }).join('');
+      cont.innerHTML = html || '<div class="alert alert-warning py-2 small">El formulario no tiene campos editables.</div>';
+      this.actualizarIndicadoresSumaEdicion();
+    },
+
+    actualizarIndicadoresSumaEdicion: function () {
+      const cont = this.$('conv-editar-campos');
+      if (!cont) return;
+      cont.querySelectorAll('.conv-edit-suma').forEach(function (bloque) {
+        const total = bloque.querySelector('.conv-edit-suma-total');
+        const ind = bloque.querySelector('.conv-edit-suma-indicador');
+        if (!total || !ind) return;
+        const suma = Array.prototype.slice.call(bloque.querySelectorAll('.conv-edit-suma-item'))
+          .reduce(function (acc, i) { return acc + ConvocatoriasUI.numeroSuma(i.value); }, 0);
+        const esperado = ConvocatoriasUI.numeroSuma(total.value);
+        ind.textContent = 'Suma: ' + suma + ' / Total: ' + esperado +
+          (esperado && suma !== esperado ? ' · No coincide' : '');
+        ind.classList.toggle('text-danger', !!esperado && suma !== esperado);
+        ind.classList.toggle('text-success', !!esperado && suma === esperado);
+      });
+    },
+
+    leerCamposEdicion: function () {
+      const cont = this.$('conv-editar-campos');
+      const valores = {};
+      if (!cont) return valores;
+      cont.querySelectorAll('[data-edit-label]').forEach(function (el) {
+        const etiqueta = el.dataset.editLabel;
+        if (!etiqueta) return;
+        if (el.type === 'radio' || el.type === 'checkbox') {
+          if (!el.checked) return;
+          valores[etiqueta] = valores[etiqueta] ? valores[etiqueta] + ', ' + el.value : el.value;
+        } else {
+          valores[etiqueta] = el.value || '';
+        }
+      });
+      return valores;
+    },
+
+    validarSumasEdicion: function () {
+      const cont = this.$('conv-editar-campos');
+      if (!cont) return { ok: true, mensaje: '' };
+      let resultado = { ok: true, mensaje: '' };
+      cont.querySelectorAll('.conv-edit-suma').forEach(function (bloque) {
+        if (!resultado.ok) return;
+        const total = bloque.querySelector('.conv-edit-suma-total');
+        const etiqueta = bloque.dataset.label || 'el total';
+        const items = Array.prototype.slice.call(bloque.querySelectorAll('.conv-edit-suma-item'));
+        if (!total || !String(total.value || '').trim()) {
+          resultado = { ok: false, mensaje: 'Escribe el total en "' + etiqueta + '".' };
+          return;
+        }
+        if (!items.length || items.some(function (i) { return !String(i.value || '').trim(); })) {
+          resultado = { ok: false, mensaje: 'Completa todos los ítems de "' + etiqueta + '".' };
+          return;
+        }
+        const suma = items.reduce(function (acc, i) { return acc + ConvocatoriasUI.numeroSuma(i.value); }, 0);
+        if (suma !== ConvocatoriasUI.numeroSuma(total.value)) {
+          resultado = {
+            ok: false,
+            mensaje: 'La suma de los ítems (' + suma + ') debe ser igual al total (' +
+              ConvocatoriasUI.numeroSuma(total.value) + ') en "' + etiqueta + '".'
+          };
+        }
+      });
+      return resultado;
+    },
+
+    guardarEdicionExitosa: function () {
+      if (!this.esAdmin()) {
+        this.toast('Acceso no autorizado: editar fichas es solo para admin/analista.', 'error');
+        return;
+      }
+      if (!this.EDICION || !this.EDICION.idGestion) {
+        this.toast('No hay una gestión cargada para editar.', 'warning');
+        return;
+      }
+      const validacion = this.validarSumasEdicion();
+      if (!validacion.ok) { this.toast(validacion.mensaje, 'error'); return; }
+      const valor = function (id) {
+        const el = ConvocatoriasUI.$(id);
+        return el ? el.value : '';
+      };
+      const payload = {
+        idGestion: this.EDICION.idGestion,
+        Estado: valor('conv-editar-estado'),
+        Municipio: valor('conv-editar-municipio'),
+        Parroquia: valor('conv-editar-parroquia'),
+        'Entidad / Comuna': valor('conv-editar-entidad'),
+        Responsable: valor('conv-editar-responsable'),
+        Telefono: (this.EDICION.gestion || {})['Telefono'] || '',
+        Fecha_Convocatoria: valor('conv-editar-fecha-convocatoria'),
+        campos: this.leerCamposEdicion()
+      };
+      const boton = this.$('conv-editar-guardar');
+      if (boton) boton.disabled = true;
+      const self = this;
+      this.rpc('convocarActualizarGestionExitosa', [
+        this.nombreCampana(),
+        (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : ''),
+        payload
+      ], function (res) {
+        if (boton) boton.disabled = false;
+        if (!res || !res.ok) {
+          self.toast('Error: ' + ((res && res.error) || 'No se pudo guardar.'), 'error');
+          return;
+        }
+        const ficha = self.CONS_FICHAS[self.CONS_INDICE];
+        if (ficha) {
+          ficha.texto = res.texto || ficha.texto;
+          ficha.gestion = res.gestion || ficha.gestion;
+          if (ficha.gestion) {
+            ficha.responsable = ficha.gestion['Responsable'] || '';
+            ficha.estado = ficha.gestion['Estado'] || '';
+            ficha.municipio = ficha.gestion['Municipio'] || '';
+          }
+        }
+        self.$('conv-consolidado-texto').value = self.textoConsolidado(self.CONS_FICHAS);
+        self.renderSlideConsolidado();
+        const modalEdit = self.$('conv-modal-editar-exitosa');
+        if (modalEdit) bootstrap.Modal.getOrCreateInstance(modalEdit).hide();
+        self.toast('Gestión Exitosa actualizada en la misma fila.', 'success');
+        self.recargarTabla(true);
+      }, function (e) {
+        if (boton) boton.disabled = false;
+        self.toast('Error al guardar: ' + (e && e.message ? e.message : e), 'error');
+      });
+    },
+
+    // -------------------------------------------------------------- reportes
+    estadisticas: function () {
+      if (!this.esAdmin()) {
+        this.toast('Acceso no autorizado: reportes solo para admin/analista.', 'error');
+        return;
+      }
+      const nombre = this.nombreCampana();
+      if (!nombre) { this.toast('Selecciona una campaña.', 'warning'); return; }
+      const modal = this.$('conv-modal-estadisticas');
+      if (!modal) { this.toast('El módulo de reportes no está disponible.', 'error'); return; }
+      if (modal.parentElement !== document.body) document.body.appendChild(modal);
+      bootstrap.Modal.getOrCreateInstance(modal).show();
+      this.prepararEstadisticas();
+    },
+
+    prepararEstadisticas: function () {
+      const nombre = this.nombreCampana();
+      if (!nombre || !this.$('conv-modal-estadisticas')) return;
+      const self = this;
+      const base = ((this.$('conv-rep-base') || {}).value || 'vigente');
+      const info = this.$('conv-rep-info');
+      if (info) info.innerText = 'Preparando reporte con los filtros activos…';
+      this.rpc('convocarObtenerReporteEstadistico', [
+        nombre,
+        (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : ''),
+        this.filtros(),
+        { base: base }
+      ], function (res) {
+        if (!res || !res.ok) {
+          if (info) info.innerText = ((res && res.error) || 'No se pudo preparar el reporte.');
+          self.toast('Error: ' + ((res && res.error) || 'No se pudo preparar el reporte.'), 'error');
+          return;
+        }
+        self.REPORTE = res;
+        self.REPORTE_FILTROS = self.filtros();
+        self.REPORTE_BASE = base;
+        self.renderizarReporte();
+      });
+    },
+
+    renderizarReporte: function () {
+      const rep = this.REPORTE;
+      if (!rep) return;
+      const info = this.$('conv-rep-info');
+      if (info) {
+        info.innerText = rep.campana + ' · ' + rep.generado + ' · ' +
+          rep.totalFilas + ' filas · base: ' +
+          (rep.base === 'todas' ? 'llamadas + sin gestionar' : 'último estado por registro');
+      }
+      const r = rep.resumen || {};
+      const tarjetas = [
+        ['Unidades analizadas', r.unidadesAnalizadas, 'fw-bold'],
+        ['Registros', r.totalRegistros, ''],
+        ['Gestionados', r.gestionados, 'text-primary'],
+        ['Sin gestionar', r.sinGestionar, 'text-muted'],
+        ['Llamadas', r.llamadasRealizadas, 'text-info'],
+        ['Contactos efectivos', r.contactosEfectivos, 'text-success'],
+        ['Exitosa', r.confirmadas, 'text-success'],
+        ['Pendiente', r.pendientes, 'text-warning'],
+        ['Fallida', r.fallidas, 'text-danger'],
+        ['Con información completa', r.conInformacionCompleta, 'text-primary'],
+        ['% efectividad', (r.tasaEfectividad || 0) + '%', 'text-success'],
+        ['% éxito', (r.tasaExito || 0) + '%', 'text-success'],
+        ['% fallida', (r.tasaFallida || 0) + '%', 'text-danger'],
+        ['Balance E-F', r.balance || 0, 'fw-bold'],
+        ['% avance', (r.avance || 0) + '%', 'fw-bold']
+      ];
+      const validacion = this.$('conv-rep-validacion');
+      if (validacion) {
+        const ok = !!(rep.validacion && rep.validacion.ok);
+        validacion.innerHTML =
+          '<span class="badge ' + (ok ? 'bg-success' : 'bg-danger') + '">' +
+            (ok ? 'Cálculos verificados' : 'Revisar cálculos') + '</span>' +
+          '<span class="small text-muted">' +
+            this.esc((rep.validacion && rep.validacion.checks || []).length + ' controles internos') +
+          '</span>';
+      }
+      const resumen = this.$('conv-rep-resumen');
+      if (resumen) {
+        resumen.innerHTML = tarjetas.map(function (t) {
+          return '<div class="col-6 col-md-3">' +
+            '<div class="glass-card p-2 h-100">' +
+            '<div class="small text-muted">' + ConvocatoriasUI.esc(t[0]) + '</div>' +
+            '<div class="h6 fw-bold mb-0 ' + t[2] + '">' + ConvocatoriasUI.esc(t[1]) + '</div>' +
+            '</div></div>';
+        }).join('');
+      }
+      const sel = this.$('conv-rep-seccion');
+      if (sel) {
+        sel.innerHTML = (rep.secciones || []).map(function (s, i) {
+          return '<option value="' + i + '">' + ConvocatoriasUI.esc(s.titulo) + '</option>';
+        }).join('');
+        sel.value = this.REPORTE_SECCION || '0';
+        if (!sel.value) sel.value = '0';
+      }
+      this.renderizarSeccionReporte();
+    },
+
+    renderizarSeccionReporte: function () {
+      const rep = this.REPORTE;
+      const dest = this.$('conv-rep-tabla');
+      if (!rep || !dest) return;
+      const sel = this.$('conv-rep-seccion');
+      const idx = parseInt((sel && sel.value) || '0', 10) || 0;
+      this.REPORTE_SECCION = String(idx);
+      const seccion = (rep.secciones || [])[idx];
+      if (!seccion) {
+        dest.innerHTML = '<div class="small text-muted">No hay secciones disponibles.</div>';
+        return;
+      }
+      if (!(seccion.filas || []).length) {
+        dest.innerHTML = '<div class="small text-muted">Sin datos para esta sección con los filtros activos.</div>';
+        return;
+      }
+      const self = this;
+      dest.innerHTML = '<table class="table custom-table table-sm align-middle mb-0">' +
+        '<thead><tr>' + seccion.columnas.map(function (c) {
+          return '<th>' + self.esc(c) + '</th>';
+        }).join('') + '</tr></thead><tbody>' +
+        seccion.filas.map(function (fila) {
+          return '<tr>' + fila.map(function (valor, i) {
+            return '<td' + (i === 0 ? ' class="fw-bold"' : '') + '>' + self.esc(valor) + '</td>';
+          }).join('') + '</tr>';
+        }).join('') + '</tbody></table>';
+    },
+
+    descargarReporte: function (tipo) {
+      const nombre = this.nombreCampana();
+      if (!nombre) { this.toast('Selecciona una campaña.', 'warning'); return; }
+      const self = this;
+      const base = this.REPORTE_BASE || ((this.$('conv-rep-base') || {}).value || 'vigente');
+      const filtros = this.REPORTE_FILTROS || this.filtros();
+      this.rpc('convocarDescargarReporteCSV', [
+        nombre,
+        (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : ''),
+        filtros,
+        { base: base },
+        tipo
+      ], function (res) {
+        if (!res || !res.ok) {
+          self.toast('Error: ' + ((res && res.error) || 'No se pudo generar el archivo.'), 'error');
+          return;
+        }
+        const contenido = String(res.contenido || '');
+        const bom = contenido.charCodeAt(0) === 0xFEFF ? '' : '\uFEFF';
+        const blob = new Blob([bom + contenido], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const enlace = document.createElement('a');
+        enlace.href = url;
+        enlace.download = res.nombreArchivo;
+        document.body.appendChild(enlace);
+        enlace.click();
+        enlace.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+        self.toast('Descarga lista: ' + res.nombreArchivo, 'success');
+      });
+    },
+
+    descargarReporteExcel: function () {
+      if (!this.esAdmin()) {
+        this.toast('Acceso no autorizado: Excel solo para admin/analista.', 'error');
+        return;
+      }
+      const nombre = this.nombreCampana();
+      if (!nombre) { this.toast('Selecciona una campaña.', 'warning'); return; }
+      const self = this;
+      const base = this.REPORTE_BASE || ((this.$('conv-rep-base') || {}).value || 'vigente');
+      const filtros = this.REPORTE_FILTROS || this.filtros();
+      this.rpc('convocarDescargarReporteExcel', [
+        nombre,
+        (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : ''),
+        filtros,
+        { base: base }
+      ], function (res) {
+        if (!res || !res.ok) {
+          self.toast('Error: ' + ((res && res.error) || 'No se pudo generar el Excel.'), 'error');
+          return;
+        }
+        try {
+          const bin = atob(String(res.contenidoBase64 || ''));
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const blob = new Blob([bytes], { type: res.mime || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+          const url = URL.createObjectURL(blob);
+          const enlace = document.createElement('a');
+          enlace.href = url;
+          enlace.download = res.nombreArchivo;
+          document.body.appendChild(enlace);
+          enlace.click();
+          enlace.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+          self.toast('Excel profesional listo: ' + res.nombreArchivo, 'success');
+        } catch (e) {
+          self.toast('Error al descargar el Excel: ' + e.message, 'error');
+        }
+      });
+    },
+
+    auditoria: function () {
+      if (!this.esAdmin()) { this.toast('Acceso no autorizado: auditoría solo para admin/analista.', 'error'); return; }
+      const nombre = this.nombreCampana();
+      if (!nombre) { this.toast('Selecciona una campaña.', 'warning'); return; }
+      const self = this;
+      this.rpc('convocarAuditoria', [nombre, (typeof USUARIO_ACTUAL !== 'undefined' ? USUARIO_ACTUAL : '')], function (res) {
+        if (!res || res.error) { self.toast('Error: ' + ((res && res.error) || ''), 'error'); return; }
+        const filas = function (arr) {
+          if (!arr || !arr.length) return '<div class="small text-muted">Sin datos.</div>';
+          return arr.map(function (r) {
+            return '<div class="conv-progress-row"><span style="width:110px;">' + self.esc(r.nombre) + '</span>' +
+              '<div class="bar"><div style="width:' + r.efectividad + '%"></div></div>' +
+              '<span class="text-muted" title="' + self.esc(
+                (r.llamadas || 0) + ' llamadas · ' +
+                (r.contactosEfectivos || 0) + ' contactos efectivos · ' +
+                (r.conInformacionCompleta || 0) + ' con info completa · ' +
+                r.fallidas + ' fallidas · ' + (r.pendientes || 0) + ' pendientes') + '">' +
+                (r.llamadas || 0) + ' llamadas' +
+                ' <small>(' + (r.contactosEfectivos || 0) + 'EF · ' +
+                (r.confirmadas || 0) + 'E · ' + (r.pendientes || 0) + 'P · ' +
+                (r.fallidas || 0) + 'F)</small>' +
+              '</span></div>';
+          }).join('');
+        };
+        self.$('conv-aud-estados').innerHTML = filas(res.porEstado);
+        self.$('conv-aud-operadores').innerHTML = filas(res.porOperador);
+        self.$('conv-auditoria-card').classList.remove('d-none');
+      });
+    }
+  };
+
+  window.addEventListener('load', function () {
+    setTimeout(function () { ConvocatoriasUI.installar(); }, 0);
+  });
+</script>

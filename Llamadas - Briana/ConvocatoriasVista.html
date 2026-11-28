@@ -1,0 +1,528 @@
+<!-- ==========================================================================
+     BRIANA · MODO CONVOCATORIA / DIRECTORIO  (Convocatorias.html)
+     Se inyecta en #vista-admin desde ConvocatoriasLogica.html.
+     No sustituye ningún elemento existente.
+     ========================================================================== -->
+
+<div id="seccion-convocatoria" style="display:none;">
+
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+    <div>
+      <h4 class="fw-bold mb-1">
+        <i class="fas fa-users-line me-2 text-primary"></i>Convocatoria / Gestión por Directorio
+      </h4>
+      <div class="small text-muted" id="conv-subtitulo">Selecciona una campaña en modo Convocatoria para comenzar.</div>
+    </div>
+    <div class="d-flex flex-wrap gap-2" id="conv-acciones-admin">
+      <a id="conv-btn-carpeta" class="btn btn-outline-primary rounded-pill btn-sm d-none" target="_blank" rel="noopener">
+        <i class="fas fa-folder-open me-1"></i> Carpeta Drive
+      </a>
+      <button class="btn btn-outline-primary rounded-pill btn-sm" onclick="ConvocatoriasUI.sincronizarEsquema()" id="conv-btn-sincronizar">
+        <i class="fas fa-sync me-1"></i> Sincronizar formulario
+      </button>
+      <button class="btn btn-outline-success rounded-pill btn-sm" onclick="ConvocatoriasUI.consolidado()" id="conv-btn-consolidado">
+        <i class="fas fa-file-lines me-1"></i> Consolidado
+      </button>
+      <button class="btn btn-outline-info rounded-pill btn-sm" onclick="ConvocatoriasUI.auditoria()" id="conv-btn-auditoria">
+        <i class="fas fa-chart-bar me-1"></i> Auditoría
+      </button>
+      <button class="btn btn-outline-warning rounded-pill btn-sm" onclick="ConvocatoriasUI.estadisticas()" id="conv-btn-estadisticas">
+        <i class="fas fa-chart-pie me-1"></i> Estadísticas
+      </button>
+    </div>
+  </div>
+
+  <!-- KPIs: una sola cuadrícula. Las tarjetas configuradas se insertan
+       como hermanas de las base para conservar el orden visual. -->
+  <div class="row g-3 mb-4 conv-kpi-grid" id="conv-kpis-dinamicos">
+    <div class="col-6 col-lg-3 conv-kpi-col">
+      <div class="glass-card p-3 h-100">
+        <div class="small text-muted">Registros en directorio</div>
+        <div class="h4 fw-bold mb-0" id="conv-kpi-registros">0</div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-3 conv-kpi-col">
+      <div class="glass-card p-3 h-100">
+        <div class="small text-muted">Llamadas registradas</div>
+        <div class="h4 fw-bold mb-0 text-primary" id="conv-kpi-gestionados">0</div>
+        <div class="small text-muted mt-1" id="conv-kpi-desglose">0 contactos efectivos · 0 con info completa · 0 pendientes · 0 fallidas</div>
+      </div>
+    </div>
+    <div class="col-6 col-lg-3 conv-kpi-col">
+      <div class="glass-card p-3 h-100">
+        <div class="small text-muted">Mis llamadas</div>
+        <div class="h4 fw-bold mb-0 text-info" id="conv-kpi-mis-llamadas">0</div>
+        <div class="small text-muted mt-1" id="conv-kpi-mis-desglose">0 efectivos · 0 exitosos · 0 pendientes · 0 fallidas</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Aviso de llamadas agendadas -->
+  <div class="glass-card p-3 mb-3 d-none border-warning" id="conv-agenda"></div>
+
+  <!-- Barra de campaña / carga -->
+  <div class="glass-card p-3 mb-3">
+    <div class="row g-2 align-items-end">
+      <div class="col-md-5" id="conv-col-campana">
+        <label class="form-label small fw-bold mb-1">Campaña en modo Convocatoria</label>
+        <select class="form-select form-select-sm custom-form-control" id="conv-select-campana" onchange="ConvocatoriasUI.cambiarCampana()">
+          <option value="">Cargando campañas…</option>
+        </select>
+      </div>
+      <div class="col-md-4" id="conv-col-archivo">
+        <label class="form-label small fw-bold mb-1">Cargar / actualizar directorio (CSV o XLSX)</label>
+        <input type="file" class="form-control form-control-sm" id="conv-input-directorio" accept=".csv,.xlsx,.xls">
+      </div>
+      <div class="col-md-3 d-grid" id="conv-col-subir">
+        <button class="btn btn-vibrant-success btn-sm rounded-pill" onclick="ConvocatoriasUI.subirDirectorio()" id="conv-btn-subir">
+          <i class="fas fa-file-import me-1"></i> Cargar directorio
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Filtros -->
+  <div class="glass-card p-3 mb-3">
+    <div class="row g-2 align-items-end">
+      <div class="col-md-2">
+        <label class="form-label small fw-bold mb-1">Estado</label>
+        <select class="form-select form-select-sm custom-form-control" id="conv-f-estado" onchange="ConvocatoriasUI.cambiarEstadoFiltro()">
+          <option value="">Todos</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-bold mb-1">Municipio</label>
+        <select class="form-select form-select-sm custom-form-control" id="conv-f-municipio" onchange="ConvocatoriasUI.recargarTabla()">
+          <option value="">Todos</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small fw-bold mb-1">Estatus de llamada</label>
+        <select class="form-select form-select-sm custom-form-control" id="conv-f-estatus" onchange="ConvocatoriasUI.recargarTabla()">
+          <option value="">Todos</option>
+          <option value="Pendiente">Pendiente</option>
+          <option value="Exitosa">Exitosa</option>
+          <option value="Fallida">Fallida</option>
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-bold mb-1">Buscar</label>
+        <input type="search" class="form-control form-control-sm custom-form-control" id="conv-f-texto"
+               placeholder="Nombre, entidad, parroquia o teléfono" oninput="ConvocatoriasUI.buscarDebounce()">
+      </div>
+      <div class="col-md-3 d-none" id="conv-col-f-completas">
+        <label class="form-label small fw-bold mb-1">Fichas completas</label>
+        <select class="form-select form-select-sm custom-form-control" id="conv-f-completas" onchange="ConvocatoriasUI.recargarTabla()">
+          <option value="">Todas</option>
+          <option value="si">Solo completas</option>
+        </select>
+        <div class="small text-muted mt-1">Disponible solo para admin/analista.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tabla -->
+  <div class="glass-card p-3">
+    <div class="table-responsive">
+      <table class="table custom-table table-sm align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Estado</th>
+            <th>Municipio</th>
+            <th>Entidad / Comuna</th>
+            <th>Responsable</th>
+            <th>Teléfono</th>
+            <th>Estatus</th>
+            <th class="text-end">Acción</th>
+          </tr>
+        </thead>
+        <tbody id="conv-tabla-body">
+          <tr><td colspan="7" class="text-center text-muted py-4">Selecciona una campaña para cargar el directorio.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="small text-muted mt-2" id="conv-tabla-info"></div>
+  </div>
+
+  <!-- Auditoría admin -->
+  <div class="glass-card p-3 mt-3 d-none" id="conv-auditoria-card">
+    <h6 class="fw-bold mb-3"><i class="fas fa-clipboard-check me-2 text-primary"></i>Auditoría de avance</h6>
+    <div class="row g-3">
+      <div class="col-md-6">
+        <div class="small fw-bold text-muted mb-2">AVANCE POR ESTADO</div>
+        <div id="conv-aud-estados"></div>
+      </div>
+      <div class="col-md-6">
+        <div class="small fw-bold text-muted mb-2">PRODUCTIVIDAD POR OPERADOR</div>
+        <div id="conv-aud-operadores"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ====================== MODAL DE GESTIÓN ====================== -->
+<div class="modal fade" id="conv-modal-gestion" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content conv-modal-content">
+      <div class="modal-header py-2">
+        <div>
+          <h5 class="modal-title fw-bold mb-0">
+            <i class="fas fa-headset me-2 text-primary"></i>Gestión de convocatoria
+          </h5>
+          <div class="small text-muted" id="conv-modal-registro"></div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body p-0">
+        <div class="row g-0">
+          <!-- PANEL IZQUIERDO -->
+          <div class="col-lg-7 border-end conv-panel-izq p-3">
+            <div class="alert conv-dialogo py-2 small mb-3" id="conv-dialogo"></div>
+
+            <div class="row g-2 mb-3">
+              <div class="col-md-6">
+                <label class="form-label small fw-bold mb-1">Estado de la llamada</label>
+                <div class="d-flex align-items-center gap-2">
+                  <span class="badge bg-warning text-dark" id="conv-estatus-badge">Pendiente</span>
+                  <span class="small text-muted">Se toma del formulario · Exitosa cuenta como confirmada</span>
+                </div>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold mb-1" for="conv-fecha-convocatoria">Fecha de la convocatoria</label>
+                <input type="date" class="form-control form-control-sm custom-form-control" id="conv-fecha-convocatoria">
+                <div class="small text-muted mt-1">Editable por el operador; se imprime en la ficha.</div>
+              </div>
+              <div class="col-md-6">
+                <label class="form-label small fw-bold mb-1">Teléfono de contacto</label>
+                <input type="text" class="form-control form-control-sm custom-form-control" id="conv-telefono">
+              </div>
+              <div class="col-12">
+                <label class="form-label small fw-bold mb-1">Responsable</label>
+                <input type="text" class="form-control form-control-sm custom-form-control" id="conv-responsable">
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small fw-bold mb-1">Estado</label>
+                <input type="text" class="form-control form-control-sm custom-form-control" id="conv-estado">
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small fw-bold mb-1">Municipio</label>
+                <input type="text" class="form-control form-control-sm custom-form-control" id="conv-municipio">
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small fw-bold mb-1">Parroquia</label>
+                <input type="text" class="form-control form-control-sm custom-form-control" id="conv-parroquia">
+              </div>
+              <div class="col-12">
+                <label class="form-label small fw-bold mb-1">Entidad / Comuna</label>
+                <input type="text" class="form-control form-control-sm custom-form-control" id="conv-entidad">
+              </div>
+              <div class="col-12 d-none" id="conv-reintento-block">
+                <div class="border rounded p-2 bg-light">
+                  <div class="small fw-bold mb-2 text-warning">
+                    <i class="fas fa-clock me-1"></i> La llamada quedó Pendiente: agenda el reintento
+                  </div>
+                  <div class="row g-2">
+                    <div class="col-md-6">
+                      <label class="form-label small fw-bold mb-1">Fecha de reintento *</label>
+                      <input type="date" class="form-control form-control-sm custom-form-control" id="conv-reintento-fecha">
+                    </div>
+                    <div class="col-md-6">
+                      <label class="form-label small fw-bold mb-1">Hora de reintento *</label>
+                      <input type="time" class="form-control form-control-sm custom-form-control" id="conv-reintento-hora">
+                    </div>
+                  </div>
+                  <div class="small text-muted mt-1">
+                    El sistema avisará al operador responsable cuando llegue la hora. Si dejas vacío el agenda, al guardar te preguntaremos y podremos agendarlo automáticamente en 30 minutos.
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <hr class="my-2">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <h6 class="fw-bold mb-0 small text-updated text-primary">
+                <i class="fas fa-list-check me-1"></i> Formulario de la campaña
+              </h6>
+              <span class="badge bg-light text-dark" id="conv-form-nombre"></span>
+            </div>
+            <div id="conv-campos-dinamicos"></div>
+            <div class="alert conv-total py-2 mt-2 d-none" id="conv-total-box">
+              <span class="small fw-bold">Total acumulado:</span>
+              <span class="fw-bold fs-5 ms-2" id="conv-total-valor">0</span>
+            </div>
+          </div>
+
+          <!-- PANEL DERECHO -->
+          <div class="col-lg-5 conv-panel-der p-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <h6 class="fw-bold mb-0 small text-uppercase text-success">
+                <i class="fab fa-whatsapp me-1"></i> Ficha WhatsApp en vivo
+              </h6>
+              <span class="badge bg-success" id="conv-ficha-estatus">Pendiente</span>
+            </div>
+            <textarea id="conv-ficha-texto" class="form-control conv-ficha" readonly></textarea>
+            <div class="d-grid gap-2 mt-2">
+              <button class="btn btn-outline-primary btn-sm rounded-pill" onclick="ConvocatoriasUI.copiarFicha()">
+                <i class="fas fa-copy me-1"></i> Copiar ficha
+              </button>
+              <button class="btn btn-success btn-sm rounded-pill" onclick="ConvocatoriasUI.enviarWhatsApp()">
+                <i class="fab fa-whatsapp me-1"></i> Enviar por WhatsApp
+              </button>
+              <button class="btn btn-outline-success btn-sm rounded-pill" onclick="ConvocatoriasUI.enviarFichaAPersonal()" id="conv-btn-enviar-personal">
+                <i class="fas fa-paper-plane me-1"></i> Enviar a mi WS
+              </button>
+            </div>
+            <div class="small text-muted mt-3" id="conv-ficha-ayuda">
+              La ficha se actualiza automáticamente al capturar cada campo.
+              <br><span id="conv-ficha-personal-ayuda">«Enviar a mi WS» usa el número configurado en Campañas.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-light rounded-pill btn-sm" data-bs-dismiss="modal">Cancelar</button>
+        <button type="button" class="btn btn-vibrant-success rounded-pill btn-sm fw-bold" onclick="ConvocatoriasUI.guardarGestion()" id="conv-btn-guardar">
+          <i class="fas fa-save me-1"></i> Guardar gestión
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ====== BLOQUE DE CONSOLIDADO ====== -->
+<div class="modal fade" id="conv-modal-consolidado" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content conv-modal-content">
+      <div class="modal-header py-2">
+        <h5 class="modal-title fw-bold mb-0"><i class="fas fa-clipboard-list me-2 text-primary"></i>Consolidado logístico</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body">
+        <div class="small text-muted mb-2" id="conv-consolidado-info"></div>
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+          <div class="btn-group btn-group-sm" role="group" aria-label="Vista del consolidado">
+            <button type="button" class="btn btn-outline-primary active" id="conv-cons-vista-todas"
+              onclick="ConvocatoriasUI.cambiarVistaConsolidado('todas')">
+              <i class="fas fa-list me-1"></i> Todas
+            </button>
+            <button type="button" class="btn btn-outline-primary" id="conv-cons-vista-diapositiva"
+              onclick="ConvocatoriasUI.cambiarVistaConsolidado('diapositiva')">
+              <i class="fas fa-images me-1"></i> Diapositiva
+            </button>
+          </div>
+          <div class="d-flex flex-wrap align-items-center gap-2 d-none" id="conv-cons-slide-controles">
+            <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill"
+              onclick="ConvocatoriasUI.moverSlideConsolidado(-1)">
+              <i class="fas fa-chevron-left me-1"></i> Anterior
+            </button>
+            <span class="small text-muted fw-bold" id="conv-cons-slide-contador">Ficha 0 de 0</span>
+            <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill"
+              onclick="ConvocatoriasUI.moverSlideConsolidado(1)">
+              Siguiente <i class="fas fa-chevron-right ms-1"></i>
+            </button>
+            <button type="button" class="btn btn-outline-warning btn-sm rounded-pill d-none"
+              id="conv-cons-slide-editar" onclick="ConvocatoriasUI.editarFichaConsolidado()">
+              <i class="fas fa-edit me-1"></i> Editar ficha
+            </button>
+          </div>
+        </div>
+        <div id="conv-cons-todas">
+          <textarea id="conv-consolidado-texto" class="form-control conv-ficha" style="min-height:320px;" readonly></textarea>
+        </div>
+        <div id="conv-cons-diapositiva" class="d-none">
+          <div id="conv-cons-slide-contenido" class="conv-ficha border rounded bg-white p-3"
+            style="min-height:320px;max-height:380px;overflow:auto;white-space:pre-wrap;"></div>
+        </div>
+      </div>
+      <div class="modal-footer py-2">
+        <a class="btn btn-outline-primary btn-sm rounded-pill d-none" id="conv-consolidado-carpeta" target="_blank" rel="noopener">
+          <i class="fas fa-folder-open me-1"></i> Abrir carpeta Drive
+        </a>
+        <button class="btn btn-outline-success btn-sm rounded-pill" onclick="ConvocatoriasUI.enviarLotePersonal()">
+          <i class="fas fa-paper-plane me-1"></i> Enviar lote a mi WS
+        </button>
+        <button class="btn btn-vibrant-success btn-sm rounded-pill" onclick="ConvocatoriasUI.copiarConsolidado()">
+          <i class="fas fa-copy me-1"></i> Copiar todo
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ====== EDICIÓN ADMIN DE GESTIÓN EXITOSA ====== -->
+<div class="modal fade" id="conv-modal-editar-exitosa" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content conv-modal-content">
+      <div class="modal-header py-2">
+        <h5 class="modal-title fw-bold mb-0">
+          <i class="fas fa-edit me-2 text-warning"></i>Editar gestión Exitosa
+        </h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body">
+        <div class="small text-muted mb-3" id="conv-editar-info"></div>
+        <div class="row g-2 mb-3">
+          <div class="col-md-4">
+            <label class="form-label small fw-bold">Estado</label>
+            <input type="text" class="form-control form-control-sm" id="conv-editar-estado">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-bold">Municipio</label>
+            <input type="text" class="form-control form-control-sm" id="conv-editar-municipio">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-bold">Parroquia</label>
+            <input type="text" class="form-control form-control-sm" id="conv-editar-parroquia">
+          </div>
+          <div class="col-md-5">
+            <label class="form-label small fw-bold">Entidad / Comuna</label>
+            <input type="text" class="form-control form-control-sm" id="conv-editar-entidad">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-bold">Responsable</label>
+            <input type="text" class="form-control form-control-sm" id="conv-editar-responsable">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small fw-bold">Fecha de convocatoria</label>
+            <input type="date" class="form-control form-control-sm" id="conv-editar-fecha-convocatoria">
+          </div>
+        </div>
+        <hr>
+        <div id="conv-editar-campos"></div>
+      </div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-outline-secondary btn-sm rounded-pill" data-bs-dismiss="modal">
+          Cancelar
+        </button>
+        <button type="button" class="btn btn-vibrant-success btn-sm rounded-pill" id="conv-editar-guardar"
+          onclick="ConvocatoriasUI.guardarEdicionExitosa()">
+          <i class="fas fa-save me-1"></i> Guardar cambios
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ====== BLOQUE DE REPORTES ESTADÍSTICOS ====== -->
+<div class="modal fade" id="conv-modal-estadisticas" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content conv-modal-content">
+      <div class="modal-header py-2">
+        <div>
+          <h5 class="modal-title fw-bold mb-0">
+            <i class="fas fa-chart-pie me-2 text-warning"></i>Reportes y estadísticas
+          </h5>
+          <div class="small text-muted" id="conv-rep-info"></div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row g-2 mb-3">
+          <div class="col-md-4">
+            <label class="form-label small fw-bold mb-1" for="conv-rep-base">Base del reporte</label>
+            <select class="form-control form-control-sm custom-form-control" id="conv-rep-base">
+              <option value="vigente">Último estado por registro</option>
+              <option value="todas">Todas las gestiones</option>
+            </select>
+            <div class="small text-muted mt-1">Incluye registros sin gestionar cuando corresponde.</div>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-bold mb-1" for="conv-rep-seccion">Sección</label>
+            <select class="form-control form-control-sm custom-form-control" id="conv-rep-seccion"></select>
+          </div>
+          <div class="col-md-4 d-flex align-items-end">
+            <button class="btn btn-outline-primary btn-sm rounded-pill w-100" onclick="ConvocatoriasUI.prepararEstadisticas()">
+              <i class="fas fa-sync me-1"></i> Preparar reporte
+            </button>
+          </div>
+        </div>
+        <div class="d-flex align-items-center gap-2 mb-2" id="conv-rep-validacion"></div>
+        <div class="row g-2 mb-3" id="conv-rep-resumen"></div>
+        <div class="table-responsive" id="conv-rep-tabla">
+          <div class="small text-muted">Prepara el reporte para ver los resultados.</div>
+        </div>
+      </div>
+      <div class="modal-footer py-2 flex-wrap">
+        <button type="button" class="btn btn-light rounded-pill btn-sm" data-bs-dismiss="modal">Cerrar</button>
+        <button type="button" class="btn btn-outline-success rounded-pill btn-sm" onclick="ConvocatoriasUI.enviarLotePersonal()">
+          <i class="fas fa-paper-plane me-1"></i> Enviar fichas a mi WS
+        </button>
+        <button type="button" class="btn btn-outline-info rounded-pill btn-sm" onclick="ConvocatoriasUI.descargarReporte('datos')">
+          <i class="fas fa-database me-1"></i> Descargar data (CSV)
+        </button>
+        <button type="button" class="btn btn-primary rounded-pill btn-sm fw-bold" onclick="ConvocatoriasUI.descargarReporteExcel()">
+          <i class="fas fa-file-excel me-1"></i> Descargar Excel profesional
+        </button>
+        <button type="button" class="btn btn-vibrant-success rounded-pill btn-sm fw-bold" onclick="ConvocatoriasUI.descargarReporte('estadisticas')">
+          <i class="fas fa-file-csv me-1"></i> Descargar estadísticas (CSV)
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ====== BLOQUE DE ENVÍO UNO POR UNO A WS PERSONAL ====== -->
+<div class="modal fade" id="conv-modal-lote-ws" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content conv-modal-content">
+      <div class="modal-header py-2">
+        <div>
+          <h5 class="modal-title fw-bold mb-0">
+            <i class="fab fa-whatsapp me-2 text-success"></i>Enviar fichas a mi WhatsApp
+          </h5>
+          <div class="small text-muted" id="conv-lote-ws-info">Preparando fichas…</div>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body">
+        <textarea id="conv-lote-ws-texto" class="form-control conv-ficha" style="min-height:280px;" readonly></textarea>
+        <div class="small text-muted mt-2">
+          Se abre cada ficha en tu número personal. Confirma <b>Enviar</b> en WhatsApp y luego pulsa
+          <b>Siguiente ficha</b> para continuar con el resto.
+        </div>
+      </div>
+      <div class="modal-footer py-2 flex-wrap">
+        <button type="button" class="btn btn-light rounded-pill btn-sm" data-bs-dismiss="modal">Cerrar</button>
+        <button type="button" class="btn btn-outline-primary rounded-pill btn-sm" onclick="ConvocatoriasUI.copiarTexto(document.getElementById('conv-lote-ws-texto').value)">
+          <i class="fas fa-copy me-1"></i> Copiar ficha actual
+        </button>
+        <button type="button" class="btn btn-vibrant-success rounded-pill btn-sm fw-bold" onclick="ConvocatoriasUI.siguienteFichaPersonal()" id="conv-lote-ws-siguiente">
+          <i class="fas fa-forward me-1"></i> Siguiente ficha
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ====== BLOQUE DE AGENDA DE REINTENTOS ====== -->
+<div class="modal fade" id="conv-modal-agenda" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content conv-modal-content">
+      <div class="modal-header py-2">
+        <h5 class="modal-title fw-bold mb-0"><i class="fas fa-bell me-2 text-warning"></i>Llamadas agendadas</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body">
+        <div class="table-responsive">
+          <table class="table custom-table table-sm align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Fecha / Hora</th>
+                <th>Responsable</th>
+                <th>Estado / Municipio</th>
+                <th>Entidad / Comuna</th>
+                <th>Operador</th>
+                <th>Aviso</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="conv-agenda-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-light rounded-pill btn-sm" data-bs-dismiss="modal">Cerrar</button>
+      </div>
+    </div>
+  </div>
+</div>

@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { supabaseBriana } from './briana-db';
+import { handleBrianaConvocatoriaAction } from './briana-convocatorias';
 
 function hashSHA256(text: string): string {
   return crypto.createHash('sha256').update(String(text).trim()).digest('hex');
@@ -7,6 +8,11 @@ function hashSHA256(text: string): string {
 
 export async function handleBrianaAction(action: string, args: any[] = [], body: any = {}): Promise<any> {
   if (!supabaseBriana) throw new Error('Base de datos Supabase no disponible');
+
+  if (action.startsWith('convocar')) {
+    const convResult = await handleBrianaConvocatoriaAction(action, args, body);
+    if (convResult !== null) return convResult;
+  }
 
   switch (action) {
     // ── 1. VALIDAR CREDENCIALES & ASIGNAR EXTENSIÓN ───────────────────────────

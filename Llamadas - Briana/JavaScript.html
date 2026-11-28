@@ -1,6 +1,13 @@
 <script>
-  let ROL = localStorage.getItem('rol_briana') || "";
-  let USUARIO_ACTUAL = localStorage.getItem('usuario_briana') || "";
+  // La lectura inicial debe ser tolerante: en Apps Script el acceso a localStorage
+  // puede lanzar SecurityError al recargar dentro de un iframe con almacenamiento
+  // particionado. Si esto fallaba, el script se detenía y aparecía el login.
+  let ROL = "";
+  let USUARIO_ACTUAL = "";
+  try {
+    ROL = localStorage.getItem('rol_briana') || "";
+    USUARIO_ACTUAL = localStorage.getItem('usuario_briana') || "";
+  } catch (e) { /* se recupera desde los espejos en verificarSesion() */ }
   let DATOS_CAMPANAS = [];
   let DATOS_FORMULARIOS = [];
   let CAMPOS_FORMULARIO = [];
@@ -13,6 +20,151 @@
   let CAMPO_EDITANDO_INDEX = null;
   let CAMPOS_FORM_ACTUAL = [];
 
+  // ===== SESIÓN RESILIENTE (aditivo, sin tocar el flujo nativo) =====
+  // Briana guardaba la sesión únicamente en localStorage. En algunos contextos de
+  // HtmlService (iframe con almacenamiento de terceros particionado) ese acceso
+  // falla al recargar. Ahora se espeja en cuatro stores y se repara en cada arranque.
+  var SESION_BRIANA_KEY = 'briana_sesion_v1';
+  var SESION_BRIANA_COOKIE = 'briana_sesion';
+  var SESION_BRIANA_NAME_TAG = 'BRIANA_SESSION::';
+
+  function brianaSesionLSGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function brianaSesionLSSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+  function brianaSesionLSRemove(k) { try { localStorage.removeItem(k); } catch (e) {} }
+  function brianaSesionSSGet(k) { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function brianaSesionSSSet(k, v) { try { sessionStorage.setItem(k, v); return true; } catch (e) { return false; } }
+  function brianaSesionSSRemove(k) { try { sessionStorage.removeItem(k); } catch (e) {} }
+
+  function brianaSesionParsear(texto) {
+    if (!texto) return null;
+    try {
+      const obj = JSON.parse(texto);
+      if (obj && obj.usuario && obj.rol) return obj;
+    } catch (e) { /* texto no es JSON de sesión */ }
+    return null;
+  }
+
+  function brianaSesionCookieGet() {
+    try {
+      const partes = String(document.cookie || '').split(';');
+      for (let i = 0; i < partes.length; i++) {
+        const p = partes[i].trim();
+        if (p.indexOf(SESION_BRIANA_COOKIE + '=') === 0) {
+          return decodeURIComponent(p.substring(SESION_BRIANA_COOKIE.length + 1));
+        }
+      }
+    } catch (e) { /* cookie no disponible */ }
+    return '';
+  }
+
+  function brianaSesionCookieSet(texto) {
+    try {
+      document.cookie = SESION_BRIANA_COOKIE + '=' + encodeURIComponent(texto) +
+        '; path=/; max-age=43200; SameSite=Lax';
+    } catch (e) { /* cookie no disponible */ }
+  }
+
+  function brianaSesionCookieRemove() {
+    try {
+      document.cookie = SESION_BRIANA_COOKIE + '=; path=/; max-age=0; SameSite=Lax';
+    } catch (e) { /* cookie no disponible */ }
+  }
+
+  function brianaSesionNameGet() {
+    try {
+      const nombre = String(window.name || '');
+      const inicio = nombre.indexOf(SESION_BRIANA_NAME_TAG);
+      if (inicio < 0) return '';
+      const resto = nombre.substring(inicio + SESION_BRIANA_NAME_TAG.length);
+      const fin = resto.indexOf('|||');
+      return fin < 0 ? resto : resto.substring(0, fin);
+    } catch (e) { return ''; }
+  }
+
+  function brianaSesionNameSet(texto) {
+    try {
+      let nombre = String(window.name || '');
+      const inicio = nombre.indexOf(SESION_BRIANA_NAME_TAG);
+      if (inicio >= 0) {
+        const fin = nombre.indexOf('|||', inicio);
+        nombre = fin >= 0
+          ? nombre.substring(0, inicio) + nombre.substring(fin + 3)
+          : nombre.substring(0, inicio);
+      }
+      window.name = nombre + (nombre ? '|||' : '') + SESION_BRIANA_NAME_TAG + texto;
+    } catch (e) { /* window.name no disponible */ }
+  }
+
+  /** Obtiene la sesión desde cualquier store disponible, en orden de preferencia. */
+  function brianaSesionObtener() {
+    const usuario = brianaSesionLSGet('usuario_briana');
+    const rol = brianaSesionLSGet('rol_briana');
+    if (usuario && rol) {
+      return {
+        usuario: usuario,
+        rol: rol,
+        extension: brianaSesionLSGet('extension_briana'),
+        permisoReporte: brianaSesionLSGet('permiso_reporte_briana') === 'S'
+      };
+    }
+
+    let s = brianaSesionParsear(brianaSesionLSGet(SESION_BRIANA_KEY));
+    if (s) return s;
+    s = brianaSesionParsear(brianaSesionSSGet(SESION_BRIANA_KEY));
+    if (s) { brianaSesionGuardar(s); return s; }
+    s = brianaSesionParsear(brianaSesionNameGet());
+    if (s) { brianaSesionGuardar(s); return s; }
+    s = brianaSesionParsear(brianaSesionCookieGet());
+    if (s) { brianaSesionGuardar(s); return s; }
+    return null;
+  }
+
+  /** Escribe la sesión en todos los espejos; fallos individuales no detienen el login. */
+  function brianaSesionGuardar(s) {
+    if (!s || !s.usuario || !s.rol) return;
+    const texto = JSON.stringify({
+      usuario: s.usuario,
+      rol: s.rol,
+      extension: s.extension || '',
+      permisoReporte: !!s.permisoReporte,
+      guardada: Date.now()
+    });
+    brianaSesionLSSet('usuario_briana', s.usuario);
+    brianaSesionLSSet('rol_briana', s.rol);
+    brianaSesionLSSet('extension_briana', s.extension || '');
+    brianaSesionLSSet('permiso_reporte_briana', s.permisoReporte ? 'S' : 'N');
+    brianaSesionLSSet(SESION_BRIANA_KEY, texto);
+    brianaSesionSSSet(SESION_BRIANA_KEY, texto);
+    brianaSesionNameSet(texto);
+    brianaSesionCookieSet(texto);
+  }
+
+  function brianaSesionLimpiar() {
+    ['usuario_briana', 'rol_briana', 'extension_briana',
+     'permiso_reporte_briana', SESION_BRIANA_KEY].forEach(function (k) {
+      brianaSesionLSRemove(k);
+      brianaSesionSSRemove(k);
+    });
+    brianaSesionCookieRemove();
+    try {
+      let nombre = String(window.name || '');
+      const inicio = nombre.indexOf(SESION_BRIANA_NAME_TAG);
+      if (inicio >= 0) {
+        const fin = nombre.indexOf('|||', inicio);
+        window.name = fin >= 0
+          ? nombre.substring(0, inicio) + nombre.substring(fin + 3)
+          : nombre.substring(0, inicio);
+      }
+    } catch (e) { /* window.name no disponible */ }
+  }
+
+  function brianaSesionPermisoReporte() {
+    const p = brianaSesionLSGet('permiso_reporte_briana');
+    if (p) return p === 'S';
+    const s = brianaSesionObtener();
+    return !!(s && s.permisoReporte);
+  }
+
   const PREFIJOS_VE = {
     movil: ["0412", "0422", "0414", "0424", "0416", "0426"],
     fijo: [
@@ -22,6 +174,8 @@
       "0287", "0288", "0289", "0291", "0292", "0293", "0294", "0295"
     ]
   };
+
+  const SUMA_ITEMS_POR_DEFECTO = ["Niños", "Jóvenes", "Adultos"];
 
   let ASIGNACION_INICIO = 1;
   let ASIGNACION_FIN = 0;
@@ -83,10 +237,13 @@
         ROL = res.rol;
         USUARIO_ACTUAL = res.usuario;
 
-        localStorage.setItem('rol_briana', ROL);
-        localStorage.setItem('usuario_briana', USUARIO_ACTUAL);
-        localStorage.setItem('extension_briana', ext);
-        localStorage.setItem('permiso_reporte_briana', res.permisoReporte ? "S" : "N");
+        // Guardado resiliente: localStorage + sessionStorage + window.name + cookie.
+        brianaSesionGuardar({
+          usuario: USUARIO_ACTUAL,
+          rol: ROL,
+          extension: ext,
+          permisoReporte: !!res.permisoReporte
+        });
 
         document.getElementById('login-page').style.display = "none";
         document.getElementById('home-page').style.display = "block";
@@ -136,9 +293,7 @@
       INTERVALO_REFRESCO = null;
     }
 
-    localStorage.removeItem('rol_briana');
-    localStorage.removeItem('usuario_briana');
-    localStorage.removeItem('extension_briana');
+    brianaSesionLimpiar();
 
     document.getElementById('usuario').value = "";
     document.getElementById('password').value = "";
@@ -193,7 +348,7 @@
     mostrarCarga("Actualizando sistema...");
     setTimeout(() => {
       // Manejar visibilidad del botón de reporte global
-      const pRep = localStorage.getItem('permiso_reporte_briana') === "S";
+      const pRep = brianaSesionPermisoReporte();
       const btnRep = document.getElementById('btn-descargar-reporte-global');
       if (btnRep) btnRep.style.display = pRep ? "inline-block" : "none";
 
@@ -1046,6 +1201,10 @@
           const checked = wrapper.querySelectorAll('input:checked');
           lleno = checked.length > 0;
           valorInput = Array.from(checked).map(c => c.value).join(', ');
+        } else if (wrapper.querySelector('.campo-suma-total')) {
+          const controlesSuma = Array.from(wrapper.querySelectorAll('input[data-label]'));
+          lleno = controlesSuma.length > 0 && controlesSuma.every(i => String(i.value || '').trim() !== '');
+          valorInput = controlesSuma.map(i => i.value).join('|');
         } else if (inputs[0].classList.contains('field-data-prefix')) {
           // Documento de identidad
           const docVal = wrapper.querySelector('.field-data-doc').value.trim();
@@ -1096,8 +1255,68 @@
     });
   }
 
+  function numeroSuma(valor) {
+    const limpio = String(valor == null ? '' : valor).replace(/[^0-9]/g, '');
+    return limpio ? parseInt(limpio, 10) : 0;
+  }
+
+  function actualizarIndicadoresSuma() {
+    document.querySelectorAll('.campo-suma-total').forEach(total => {
+      const wrapper = total.closest('.op-campo-wrapper');
+      if (!wrapper) return;
+      const items = Array.from(wrapper.querySelectorAll('.campo-suma-item'));
+      const suma = items.reduce((acc, i) => acc + numeroSuma(i.value), 0);
+      const esperado = numeroSuma(total.value);
+      const ind = wrapper.querySelector('.suma-indicador');
+      if (!ind) return;
+      ind.textContent = 'Suma: ' + suma + ' / Total: ' + esperado +
+        (esperado && suma !== esperado ? ' · No coincide' : '');
+      ind.classList.toggle('text-danger', !!esperado && suma !== esperado);
+      ind.classList.toggle('text-success', !!esperado && suma === esperado);
+    });
+  }
+
+  function validarGruposSuma() {
+    let ok = true;
+    let mensaje = '';
+
+    document.querySelectorAll('.campo-suma-total').forEach(total => {
+      if (total.disabled) return;
+      const wrapper = total.closest('.op-campo-wrapper');
+      if (!wrapper || wrapper.style.display === 'none') return;
+
+      const items = Array.from(wrapper.querySelectorAll('.campo-suma-item')).filter(i => !i.disabled);
+      const etiqueta = total.dataset.label || 'el total';
+      const esperado = numeroSuma(total.value);
+      const suma = items.reduce((acc, i) => acc + numeroSuma(i.value), 0);
+
+      if (!String(total.value || '').trim()) {
+        if (ok) mensaje = 'Escribe el total en "' + etiqueta + '".';
+        ok = false;
+        return;
+      }
+      if (!items.length) {
+        if (ok) mensaje = 'El bloque "' + etiqueta + '" no tiene ítems configurados.';
+        ok = false;
+        return;
+      }
+      if (items.some(i => !String(i.value || '').trim())) {
+        if (ok) mensaje = 'Completa todos los ítems de "' + etiqueta + '".';
+        ok = false;
+        return;
+      }
+      if (suma !== esperado) {
+        if (ok) mensaje = 'La suma de los ítems (' + suma + ') debe ser igual al total (' + esperado + ') en "' + etiqueta + '".';
+        ok = false;
+      }
+    });
+
+    return { ok: ok, mensaje: mensaje };
+  }
+
   function checkearSecuencia() {
     evaluarReglasIntegrales();
+    actualizarIndicadoresSuma();
   }
 
   function finalizarGestion() {
@@ -1181,6 +1400,9 @@
     });
 
     if (error) return alert("Por favor llena los campos obligatorios del formulario antes de finalizar.");
+
+    const validacionSuma = validarGruposSuma();
+    if (!validacionSuma.ok) return alert(validacionSuma.mensaje);
 
     let estadoDetectado = "";
     for (let k in formData) {
@@ -2254,6 +2476,7 @@
     document.getElementById('campo-max-length').value = "";
     document.getElementById('campo-guion-contenido').value = "";
     document.getElementById('campo-guion-confirmacion').checked = false;
+    document.getElementById('campo-suma-items').value = SUMA_ITEMS_POR_DEFECTO.join('\n');
 
     // Lógica de visualización condicional de UI
     const isTerritorio = (tipo === 'select_busqueda');
@@ -2267,6 +2490,7 @@
     document.getElementById('config-max-length').style.display = (tipo === 'texto' || tipo === 'textarea' || tipo === 'numerico') ? "block" : "none";
     document.getElementById('config-guion-container').style.display = (tipo === 'guion') ? "block" : "none";
     document.getElementById('config-doc-container').style.display = (tipo === 'documento_identidad') ? "block" : "none";
+    document.getElementById('config-suma-container').style.display = (tipo === 'suma_validada') ? "block" : "none";
 
     if (isTerritorio) {
       document.getElementById('campo-territorio-pestana').value = "Estados";
@@ -2303,6 +2527,7 @@
     document.getElementById('campo-max-length').value = campo.maxLength || "";
     document.getElementById('campo-guion-contenido').value = campo.contenido || "";
     document.getElementById('campo-guion-confirmacion').checked = campo.requiereConfirmacion || false;
+    document.getElementById('campo-suma-items').value = (campo.items && campo.items.length ? campo.items : SUMA_ITEMS_POR_DEFECTO).join('\n');
 
     const isTerritorio = (campo.tipo === 'select_busqueda');
     const esMultiple = (campo.tipo === 'checkbox' || campo.tipo === 'radio');
@@ -2315,6 +2540,7 @@
     document.getElementById('config-max-length').style.display = (campo.tipo === 'texto' || campo.tipo === 'textarea' || campo.tipo === 'numerico') ? "block" : "none";
     document.getElementById('config-guion-container').style.display = (campo.tipo === 'guion') ? "block" : "none";
     document.getElementById('config-doc-container').style.display = (campo.tipo === 'documento_identidad') ? "block" : "none";
+    document.getElementById('config-suma-container').style.display = (campo.tipo === 'suma_validada') ? "block" : "none";
     document.getElementById('container-campo-obligatorio').style.display = (campo.tipo === 'guion') ? "none" : "block";
 
     if (isTerritorio) {
@@ -2441,6 +2667,14 @@
       nuevoCampo.requiereConfirmacion = document.getElementById('campo-guion-confirmacion').checked;
       nuevoCampo.obligatorio = false; // Guion base no es obligatorio
     }
+    if (TIPO_CAMPO_PENDIENTE === 'suma_validada') {
+      const itemsSuma = document.getElementById('campo-suma-items').value
+        .split(/\r?\n/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      if (!itemsSuma.length) return alert("Agrega al menos un ítem para calcular el total.");
+      nuevoCampo.items = itemsSuma;
+    }
     if (['checkbox', 'radio'].includes(TIPO_CAMPO_PENDIENTE)) {
       let opciones = [];
       document.querySelectorAll('.opt-multi-val').forEach(input => { if (input.value.trim()) opciones.push(input.value.trim()); });
@@ -2516,8 +2750,27 @@
         html += `<textarea class="form-control custom-form-control field-data" rows="3" data-label="${c.label}" data-req="${c.obligatorio}" data-id="${c.id}" ${minLengthAttr} ${maxLengthAttr} oninput="checkearSecuencia()"></textarea>`;
       } else if (c.tipo === 'fecha') {
         html += `<input type="date" class="form-control custom-form-control field-data" data-label="${c.label}" data-req="${c.obligatorio}" data-id="${c.id}" onchange="checkearSecuencia()">`;
+      } else if (c.tipo === 'hora') {
+        html += `<input type="time" class="form-control custom-form-control field-data" data-label="${c.label}" data-req="${c.obligatorio}" data-id="${c.id}" onchange="checkearSecuencia()">`;
       } else if (c.tipo === 'numerico') {
         html += `<input type="text" inputmode="numeric" class="form-control custom-form-control field-data" data-label="${c.label}" data-req="${c.obligatorio}" data-id="${c.id}" ${minLengthAttr} ${maxLengthAttr} oninput="this.value = this.value.replace(/[^0-9]/g, ''); checkearSecuencia()">`;
+      } else if (c.tipo === 'suma_validada') {
+        const itemsSuma = Array.isArray(c.items) && c.items.length ? c.items : SUMA_ITEMS_POR_DEFECTO;
+        html += `<div class="border rounded p-3 bg-light">
+          <input type="text" inputmode="numeric" class="form-control custom-form-control field-data campo-suma-total"
+            data-label="${c.label}" data-req="${c.obligatorio}" data-id="${c.id}" placeholder="Total"
+            oninput="this.value=this.value.replace(/[^0-9]/g,''); actualizarIndicadoresSuma()">
+          <div class="mt-2 ps-3 border-start">
+            ${itemsSuma.map((item, idx) => `
+              <div class="mb-2">
+                <label class="form-label small mb-0">${item}</label>
+                <input type="text" inputmode="numeric" class="form-control form-control-sm custom-form-control field-data campo-suma-item"
+                  data-label="${item}" data-req="true" data-id="${c.id}_item_${idx}" placeholder="0"
+                  oninput="this.value=this.value.replace(/[^0-9]/g,''); actualizarIndicadoresSuma()">
+              </div>`).join('')}
+          </div>
+          <div class="small mt-2 suma-indicador text-muted"></div>
+        </div>`;
       } else if (c.tipo === 'porcentaje') {
         html += `<div class="input-group"><input type="number" class="form-control custom-form-control field-data" data-label="${c.label}" data-req="${c.obligatorio}" data-id="${c.id}" min="0" max="100" oninput="checkearSecuencia()"><span class="input-group-text bg-light">%</span></div>`;
       } else if (c.tipo === 'radio' || c.tipo === 'checkbox') {
@@ -2623,6 +2876,7 @@
     setTimeout(evaluarReglasIntegrales, 50);
     setTimeout(evaluarReglasIntegrales, 200);
     setTimeout(evaluarReglasIntegrales, 500);
+    setTimeout(actualizarIndicadoresSuma, 100);
   }
 
   function renderizarCampos() {
@@ -2643,6 +2897,14 @@
         inputHTML = `<div class="p-2 bg-warning bg-opacity-10 border-start border-warning border-4 small text-muted"><i class="fas fa-comment-dots me-2"></i> Bloque de lectura para operador</div>`;
       } else if (c.tipo === 'textarea') {
         inputHTML = `<textarea class="form-control form-control-sm" rows="2" placeholder="Área de texto largo" readonly></textarea>`;
+      } else if (c.tipo === 'suma_validada') {
+        const itemsPrev = Array.isArray(c.items) && c.items.length ? c.items : SUMA_ITEMS_POR_DEFECTO;
+        inputHTML = `<div class="border rounded p-2 bg-light small">
+          <input type="text" class="form-control form-control-sm mb-2" placeholder="Total" readonly>
+          <div class="ps-2 border-start">${itemsPrev.map(it => `<div class="mb-1"><span class="text-muted">${it}</span><input type="text" class="form-control form-control-sm" placeholder="0" readonly></div>`).join('')}</div>
+        </div>`;
+      } else if (c.tipo === 'hora') {
+        inputHTML = `<input type="time" class="form-control form-control-sm" readonly>`;
       } else if (c.tipo === 'documento_identidad') {
         inputHTML = `<div class="d-flex"><select class="form-select form-select-sm w-auto me-1" disabled><option>V-</option></select><input type="text" class="form-control form-control-sm" placeholder="12345678" readonly></div>`;
       } else if (c.tipo === 'telefono_ve') {
@@ -2858,6 +3120,9 @@
         });
         if (error) return alert("Aún hay campos obligatorios vacíos.");
 
+        const validacionSuma = validarGruposSuma();
+        if (!validacionSuma.ok) return alert(validacionSuma.mensaje);
+
         alert("¡Excelente! Las reglas de negocio se completaron. (Esto es una prueba, no se guardó en Drive).");
         document.querySelectorAll('.field-data').forEach(i => i.value = "");
         document.querySelectorAll('.field-data-check').forEach(i => i.checked = false);
@@ -2879,13 +3144,15 @@
   }
 
   function verificarSesion() {
-    const savedUser = localStorage.getItem('usuario_briana');
-    const savedRol = localStorage.getItem('rol_briana');
-    const savedExt = localStorage.getItem('extension_briana');
+    // Recupera la sesión desde localStorage o desde cualquiera de los espejos.
+    const sesion = brianaSesionObtener();
 
-    if (savedUser && savedRol) {
-      ROL = savedRol;
-      USUARIO_ACTUAL = savedUser;
+    if (sesion && sesion.usuario && sesion.rol) {
+      ROL = sesion.rol;
+      USUARIO_ACTUAL = sesion.usuario;
+
+      // Repara los stores que hayan fallado durante la recarga.
+      brianaSesionGuardar(sesion);
 
       document.getElementById('login-page').style.display = "none";
       document.getElementById('home-page').style.display = "block";
@@ -2911,7 +3178,7 @@
 
         const labelExt = document.getElementById('label-extension-operador');
         if (labelExt) {
-          const storedExt = localStorage.getItem('extension_briana');
+          const storedExt = sesion.extension || '';
           labelExt.innerText = "EXTENSIÓN: " + (storedExt || "N/A");
           labelExt.style.setProperty('display', 'block', 'important');
         }
@@ -3103,7 +3370,7 @@
 
   window.addEventListener('load', function () {
     inicializarApp();
-    const pRep = localStorage.getItem('permiso_reporte_briana') === "S";
+    const pRep = brianaSesionPermisoReporte();
     const btnRep = document.getElementById('btn-descargar-reporte-global');
     if (btnRep) btnRep.style.display = pRep ? "inline-block" : "none";
   });
