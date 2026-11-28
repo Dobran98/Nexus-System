@@ -66,7 +66,7 @@ export const MODULE_MANUALS: Record<string, ManualContent> = {
     overview: 'Centro de llamadas sin PBX conectado en tiempo real vía Supabase Realtime con la flota de teléfonos Samsung Galaxy A57 / A37 (APK BrianaDialer). Soporta marcado remoto por línea celular física (SIM) y monitoreo de llamadas por WhatsApp, con detección de conexión real, medición exacta en segundos y tipificación obligatoria.',
     operatorSteps: [
       'En el Samsung asignado al turno, abra la app BrianaDialer, active el "Modo Turno Operador" (conceda rol de marcador predeterminado y permiso de Monitor WhatsApp en Notificaciones) y anote el código único (ej. BRN-4829).',
-      'En su PC entre a /llamadas ("Marcador SIM"), ingrese el código BRN-XXXX y pulse "Vincular y Comenzar Turno".',
+      'En su PC entre a /llamadas ("Marcador SIM"), ingrese únicamente los 4 números del código del teléfono (sin escribir BRN-) y pulse "Vincular y Comenzar Turno".',
       'El sistema asignará automáticamente el siguiente contacto disponible de la cola (incluyendo reprogramados vencidos).',
       'Pulse "Llamar por SIM (Samsung)" para marcar automáticamente vía línea celular, o "Llamar por WhatsApp" para abrir el chat en WhatsApp y pulsar el ícono de llamada.',
       'Si la llamada NO conecta (sin respuesta, ocupado o rechazada), el sistema la cierra automáticamente como No Efectiva y avanza al siguiente contacto. Si SÍ conecta (STATE ACTIVE), al colgar se abre el Modal Obligatorio de Cierre para clasificar: 1) Efectiva, 2) No Efectiva / Buzón / Cortada, 3) Reprogramar (fecha/hora exacta) o 4) Número Equivocado.',

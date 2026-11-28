@@ -57,9 +57,11 @@ export async function POST(req: NextRequest) {
       const db = getServiceSupabase(supabase);
 
       const { pairingPin, campaignId } = body;
-      const cleanPin = String(pairingPin || '').trim().toUpperCase();
+      const rawPin = String(pairingPin || '').trim().toUpperCase();
+      const digitsOnly = rawPin.replace(/^BRN-?/i, '').trim();
+      const cleanPin = /^\d{4}$/.test(digitsOnly) ? `BRN-${digitsOnly}` : rawPin;
       if (!cleanPin) {
-        return NextResponse.json({ error: 'Ingrese el código de vinculación del teléfono (ej. BRN-4829)' }, { status: 400 });
+        return NextResponse.json({ error: 'Ingrese los 4 dígitos del código de vinculación del teléfono (ej. 4829)' }, { status: 400 });
       }
 
       const { data: device } = await db

@@ -250,13 +250,18 @@ export function BrianaRemoteDialerPanel() {
   // Acciones de Vinculación
   const handlePairDevice = async (e: React.FormEvent) => {
     e.preventDefault();
+    const digits = pinInput.replace(/\D/g, '').slice(0, 4);
+    if (digits.length !== 4) {
+      setNotice({ type: 'error', text: 'Ingresa los 4 números del código que aparece en el teléfono.' });
+      return;
+    }
     setPairingLoading(true);
     setNotice(null);
     try {
       const res = await fetch('/api/briana/pairing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'pair_session', pairingPin: pinInput }),
+        body: JSON.stringify({ action: 'pair_session', pairingPin: `BRN-${digits}` }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -455,16 +460,25 @@ export function BrianaRemoteDialerPanel() {
             <form onSubmit={handlePairDevice} className="space-y-4">
               <div>
                 <label className="block text-[11px] font-mono uppercase text-slate-400 mb-1.5">
-                  Código de Vinculación (ej. BRN-4829)
+                  Código del Teléfono (solo los 4 números, sin BRN-)
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={pinInput}
-                  onChange={(e) => setPinInput(e.target.value.toUpperCase())}
-                  placeholder="BRN-4829"
-                  className="w-full px-4 py-3 bg-slate-950 border border-slate-700 rounded-2xl text-center font-mono text-xl font-black tracking-widest text-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
-                />
+                <div className="flex items-center bg-slate-950 border border-slate-700 rounded-2xl px-4 py-1.5 focus-within:ring-2 focus-within:ring-sky-500">
+                  <span className="font-mono text-lg font-bold text-slate-500 select-none shrink-0 pr-2 border-r border-slate-800">
+                    BRN-
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    required
+                    value={pinInput}
+                    onChange={(e) =>
+                      setPinInput(e.target.value.replace(/^BRN-?/i, '').replace(/\D/g, '').slice(0, 4))
+                    }
+                    placeholder="4829"
+                    className="w-full py-1.5 bg-transparent text-center font-mono text-2xl font-black tracking-[0.25em] text-sky-400 focus:outline-none"
+                  />
+                </div>
               </div>
 
               <button
