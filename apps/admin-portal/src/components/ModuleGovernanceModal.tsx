@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   Sliders,
   X,
@@ -99,8 +100,9 @@ export function ModuleGovernanceModal({ isOpen, onClose, isFundadorDev }: Module
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="relative w-full max-w-3xl max-h-[90vh] bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+    <ModalPortal>
+      <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto">
+        <div className="relative w-full max-w-3xl max-h-[90vh] bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col overflow-hidden my-auto">
         
         {/* Cabecera del Modal */}
         <div className="px-6 py-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/60 shrink-0">
@@ -252,7 +254,8 @@ export function ModuleGovernanceModal({ isOpen, onClose, isFundadorDev }: Module
           </button>
         </div>
 
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

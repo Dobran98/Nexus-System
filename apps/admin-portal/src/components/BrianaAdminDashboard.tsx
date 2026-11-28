@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createSupabaseBrowserClient } from '@intranet/auth/client';
+import { ModalPortal } from './ModalPortal';
 import {
   BarChart3,
   Users,
@@ -450,8 +451,9 @@ export function BrianaAdminDashboard() {
 
       {/* Modal de Carga Rápida a Cola SIM */}
       {showImportModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
-          <div className="w-full max-w-lg bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl p-6 space-y-4">
+        <ModalPortal>
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md overflow-y-auto">
+            <div className="w-full max-w-lg bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl p-6 space-y-4 my-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="text-sm font-bold text-white">Cargar Contactos a Cola de Marcado (contacts_queue)</h3>
               <button onClick={() => setShowImportModal(false)} className="text-slate-400 hover:text-white">✕</button>
@@ -526,6 +528,7 @@ export function BrianaAdminDashboard() {
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
     </div>
   );

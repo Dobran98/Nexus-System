@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { ModalPortal } from './ModalPortal';
 import {
   Bell,
   AlertTriangle,
@@ -101,8 +102,9 @@ export function GlobalNotificationOverlay() {
     <>
       {/* ── 1. MODAL DE AVISO URGENTE (INTERRUPCIÓN TOTAL EN CUALQUIER VISTA) ── */}
       {activeUrgentModal && (
-        <div className="fixed inset-0 z-[99999] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-300">
-          <div className="w-full max-w-lg bg-slate-900 border-2 border-amber-500/80 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 relative ring-4 ring-amber-500/20">
+        <ModalPortal>
+          <div className="fixed inset-0 z-[99999] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-300 overflow-y-auto">
+            <div className="w-full max-w-lg bg-slate-900 border-2 border-amber-500/80 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 relative ring-4 ring-amber-500/20 my-auto">
             {/* Header del Aviso */}
             <div className="flex items-center gap-3.5 border-b border-slate-800 pb-4">
               <div className="h-12 w-12 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0 animate-pulse">
@@ -154,6 +156,7 @@ export function GlobalNotificationOverlay() {
             </div>
           </div>
         </div>
+        </ModalPortal>
       )}
 
       {/* ── 2. TOAST FLOTANTE PARA NOTIFICACIONES NUEVAS ── */}

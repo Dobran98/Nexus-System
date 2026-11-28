@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createSupabaseBrowserClient } from '@intranet/auth/client';
+import { ModalPortal } from './ModalPortal';
 import {
   PhoneCall,
   PhoneOff,
@@ -635,8 +636,9 @@ export function BrianaRemoteDialerPanel() {
 
       {/* MODAL OBLIGATORIO POST-LLAMADA (SOLO SI CONECTÓ EN STATE_ACTIVE) */}
       {showDispositionModal && contact && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
-          <div className="w-full max-w-lg bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl overflow-hidden">
+        <ModalPortal>
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md overflow-y-auto">
+            <div className="w-full max-w-lg bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl overflow-hidden my-auto">
             <div className="px-6 py-5 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
               <div>
                 <h3 className="text-base font-extrabold text-white">Cierre Obligatorio de Llamada</h3>
@@ -770,6 +772,7 @@ export function BrianaRemoteDialerPanel() {
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
     </div>
   );

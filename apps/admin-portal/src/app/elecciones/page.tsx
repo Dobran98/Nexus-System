@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { ModalPortal } from '@/components/ModalPortal';
 import { 
   ArrowLeft, Vote, AlertTriangle, ShieldCheck, 
   Clock, RefreshCw, Save, CheckCircle2, Building, 
@@ -719,8 +720,9 @@ export default function EleccionesPage() {
 
       {/* MODAL CREAR INCIDENCIA */}
       {showIncModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+        <ModalPortal>
+          <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl my-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-rose-400" />
@@ -814,6 +816,7 @@ export default function EleccionesPage() {
             </form>
           </div>
         </div>
+        </ModalPortal>
       )}
     </div>
   );
