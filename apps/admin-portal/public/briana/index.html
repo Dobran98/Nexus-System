@@ -3564,6 +3564,42 @@
             </div>
           </div>
 
+          <!-- BARRA INTEGRADA DE MARCADO REMOTO SAMSUNG (SIM / WHATSAPP) -->
+          <div id="briana-samsung-callbar" class="glass-card p-3 mb-4" style="border: 1px solid rgba(56, 189, 248, 0.35); background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.92)); color: #f8fafc;">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+              <div class="d-flex flex-wrap align-items-center gap-3">
+                <span id="briana-samsung-device-badge" class="badge rounded-pill px-3 py-2" style="background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); font-size: 11px;">
+                  <i class="fas fa-mobile-alt me-1"></i> Verificando Samsung...
+                </span>
+                <div>
+                  <div class="small text-info fw-bold" id="briana-samsung-target-name">Contacto activo</div>
+                  <div class="d-flex align-items-center gap-2 mt-1">
+                    <input type="text" id="briana-samsung-phone-input" class="form-control form-control-sm fw-bold" placeholder="Número a marcar..." style="width: 175px; background: rgba(2, 6, 23, 0.85); color: #38bdf8; border-color: rgba(56, 189, 248, 0.4); font-family: monospace;" />
+                    <span id="briana-samsung-call-status" class="badge rounded-pill px-2 py-1" style="background: rgba(148, 163, 184, 0.18); color: #cbd5e1; font-size: 11px;">● Listo</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="d-flex flex-wrap align-items-center gap-2">
+                <button type="button" id="briana-btn-pair-inline" class="btn btn-outline-info btn-sm rounded-pill fw-bold" onclick="BRIANA_SAMSUNG.promptPair()" style="display:none;">
+                  <i class="fas fa-link me-1"></i> Vincular 4 dígitos
+                </button>
+                <button type="button" id="briana-btn-dial-sim" class="btn btn-sm rounded-pill fw-bold text-white px-3" onclick="BRIANA_SAMSUNG.dial('sim')" style="background: linear-gradient(135deg, #059669, #0d9488); border: none;">
+                  <i class="fas fa-phone me-1"></i> Iniciar Llamada (SIM)
+                </button>
+                <button type="button" id="briana-btn-dial-wa" class="btn btn-sm rounded-pill fw-bold text-white px-3" onclick="BRIANA_SAMSUNG.dial('whatsapp')" style="background: linear-gradient(135deg, #16a34a, #15803d); border: none;">
+                  <i class="fab fa-whatsapp me-1"></i> WhatsApp
+                </button>
+                <button type="button" id="briana-btn-hangup" class="btn btn-danger btn-sm rounded-pill fw-bold px-3" onclick="BRIANA_SAMSUNG.hangup()" disabled>
+                  <i class="fas fa-phone-slash me-1"></i> Colgar
+                </button>
+                <button type="button" id="briana-btn-next-top" class="btn btn-outline-light btn-sm rounded-pill fw-bold px-3" onclick="cargarSiguienteCliente()">
+                  <i class="fas fa-forward me-1"></i> Siguiente Nº
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div class="row">
             <div class="col-md-4">
               <div class="glass-card p-4 mb-4">
@@ -4286,13 +4322,17 @@ function getAppUrl() { return window.location.href; }
       const btnAnterior = document.getElementById('btn-anterior-registro');
       const inputTel = document.getElementById('busqueda-telefono');
 
-      if (campana.tipoAsignacion === 'Manual') {
+      if (campana.tipoAsignacion !== 'Incidencias') {
         contador.style.display = "inline-block";
         btnSiguiente.style.display = "block";
+        btnSiguiente.disabled = false;
         if (btnBuscar) btnBuscar.classList.remove('rounded-end-pill');
-        if (btnAnterior) {
+        if (btnAnterior && campana.tipoAsignacion === 'Manual') {
           btnAnterior.style.display = 'inline-block';
           inputTel.classList.remove('rounded-start-pill');
+        } else if (btnAnterior) {
+          btnAnterior.style.display = 'none';
+          inputTel.classList.add('rounded-start-pill');
         }
       } else {
         contador.style.display = "none";
@@ -4302,6 +4342,11 @@ function getAppUrl() { return window.location.href; }
           btnAnterior.style.display = 'none';
           inputTel.classList.add('rounded-start-pill');
         }
+      }
+
+      if (window.BRIANA_SAMSUNG) {
+        window.BRIANA_SAMSUNG.refreshSession();
+        window.BRIANA_SAMSUNG.setTarget('', campana.nombre || 'Campaña activa');
       }
 
       if (campana.tipoAsignacion === 'Manual' && campana.distribucion) {
@@ -4349,8 +4394,16 @@ function getAppUrl() { return window.location.href; }
           ASIGNACION_FIN = DATA_CACHE_OPERADOR.length - 1;
         }
         const contador = document.getElementById('contador-registros-operador');
-        if (ASIGNACION_FIN === 0) { contador.innerText = "0 / 0"; }
-        else { contador.innerText = `${REGISTRO_ACTUAL} / ${ASIGNACION_FIN}`; }
+        if (ASIGNACION_FIN === 0) {
+          contador.innerText = "0 / 0";
+        } else {
+          contador.innerText = `${REGISTRO_ACTUAL} / ${ASIGNACION_FIN}`;
+          if (CAMPANA_OPERANDO && CAMPANA_OPERANDO.tipoCampana !== 'Entrante' &&
+              CAMPANA_OPERANDO.tipoAsignacion !== 'Incidencias' &&
+              CAMPANA_OPERANDO.tipoAsignacion !== 'ExploracionDuplicados') {
+            cargarSiguienteCliente();
+          }
+        }
       }).obtenerDataCampaña(campana.nombre, 0);
 
       // 3. Carga de Gestiones (Cache para búsquedas)
@@ -4359,6 +4412,66 @@ function getAppUrl() { return window.location.href; }
       }).obtenerGestionesCampana(campana.nombre, 0);
 
     }).getContextoOperador(campana.nombre, USUARIO_ACTUAL);
+  }
+
+  function extraerContactoDesdeRegistro(cabecera, registro) {
+    if (!cabecera || !registro) return { phone: '', name: 'Contacto' };
+    let idxTel = cabecera.findIndex(h => {
+      const hl = String(h || '').toLowerCase();
+      return hl.includes('tel') || hl.includes('cel') || hl.includes('movil') || hl.includes('whatsapp');
+    });
+    if (idxTel === -1) idxTel = cabecera.findIndex(h => String(h || '').toLowerCase() === 'id');
+    const idxNombre = cabecera.findIndex(h => {
+      const hl = String(h || '').toLowerCase();
+      return hl.includes('nombre') || hl.includes('cliente') || hl.includes('responsable') || hl.includes('vocero');
+    });
+    const idxApellido = cabecera.findIndex(h => String(h || '').toLowerCase().includes('apellido'));
+    const phone = idxTel !== -1 && registro[idxTel] ? String(registro[idxTel]).trim() : '';
+    const nPart = idxNombre !== -1 && registro[idxNombre] ? String(registro[idxNombre]).trim() : '';
+    const aPart = idxApellido !== -1 && registro[idxApellido] ? String(registro[idxApellido]).trim() : '';
+    const name = [nPart, aPart].filter(Boolean).join(' ') || 'Contacto';
+    return { phone, name };
+  }
+
+  function sincronizarContactoYFormulario(cabecera, registro, idxMostrado) {
+    let html = "";
+    cabecera.forEach((h, i) => {
+      if (esColumnaVisible(h)) {
+        html += `<div class="data-item-row"><span class="data-item-label">${h}:</span><span class="data-item-value info-cliente-val" data-key="${h}">${registro[i]}</span></div>`;
+      }
+    });
+    document.getElementById('op-cliente-info').innerHTML = html;
+
+    const formGest = document.getElementById('tarjeta-formulario-gestion');
+    if (formGest) formGest.style.display = 'block';
+
+    // Limpiar formulario para el contacto recién cargado y prellenar campo teléfono si existe
+    document.querySelectorAll('.field-data').forEach(i => { i.value = ""; });
+    document.querySelectorAll('.field-data-check').forEach(i => { i.checked = false; });
+
+    const { phone, name } = extraerContactoDesdeRegistro(cabecera, registro);
+    const inputBuscador = document.getElementById('busqueda-telefono');
+    if (inputBuscador) inputBuscador.value = phone;
+
+    document.querySelectorAll('.field-data').forEach(i => {
+      const lbl = String(i.dataset?.label || '').toLowerCase();
+      if (phone && (lbl.includes('tel') || lbl.includes('cel'))) {
+        i.value = phone;
+      }
+    });
+    if (typeof checkearSecuencia === 'function') checkearSecuencia();
+
+    if (idxMostrado !== undefined) {
+      const fin = ASIGNACION_FIN || (DATA_CACHE_OPERADOR.length - 1);
+      document.getElementById('contador-registros-operador').innerText = `${idxMostrado} / ${fin}`;
+    }
+
+    const btnSig = document.getElementById('btn-siguiente-registro');
+    if (btnSig) btnSig.disabled = false;
+
+    if (window.BRIANA_SAMSUNG) {
+      window.BRIANA_SAMSUNG.setTarget(phone, name);
+    }
   }
 
   function cargarSiguienteCliente() {
@@ -4370,6 +4483,7 @@ function getAppUrl() { return window.location.href; }
     let indexTel = cabecera.findIndex(h => h.toLowerCase().includes("tel") || h.toLowerCase().includes("cel") || h.toLowerCase() === "id");
     if (indexTel === -1) indexTel = 0;
 
+    if (ASIGNACION_FIN === 0) ASIGNACION_FIN = DATA_CACHE_OPERADOR.length - 1;
     let registro = null;
 
     // Auto-saltar los finalizados exitosos
@@ -4379,33 +4493,25 @@ function getAppUrl() { return window.location.href; }
         let telStr = registro[indexTel] ? registro[indexTel].toString().trim() : "";
         if (TELEFONOS_EXITOSOS_CACHE.includes(telStr)) {
           REGISTRO_ACTUAL++;
-          registro = null; // para que no procese y salte
+          registro = null;
           continue;
         }
-        break; // Encontró uno válido
+        break;
       } else {
         REGISTRO_ACTUAL++;
       }
     }
 
     if (REGISTRO_ACTUAL > ASIGNACION_FIN) {
-      return alert("Has completado todos los registros de tu asignación.");
+      return alert("Has completado todos los registros cargados para esta campaña.");
     }
 
     if (registro) {
+      const idxActual = REGISTRO_ACTUAL;
       REGISTRO_ACTUAL_DATA = registro;
-      REGISTRO_ACTUAL_DATA._index = REGISTRO_ACTUAL;
-      let html = "";
-      cabecera.forEach((h, i) => {
-        if (esColumnaVisible(h)) {
-          html += `<div class="data-item-row"><span class="data-item-label">${h}:</span><span class="data-item-value info-cliente-val" data-key="${h}">${registro[i]}</span></div>`;
-        }
-      });
-      document.getElementById('op-cliente-info').innerHTML = html;
-      document.getElementById('busqueda-telefono').value = "";
-      document.getElementById('contador-registros-operador').innerText = `${REGISTRO_ACTUAL} / ${ASIGNACION_FIN}`;
+      REGISTRO_ACTUAL_DATA._index = idxActual;
       REGISTRO_ACTUAL++;
-      document.getElementById('btn-siguiente-registro').disabled = true;
+      sincronizarContactoYFormulario(cabecera, registro, idxActual);
     } else {
       alert("Registro no encontrado en la base de datos.");
     }
@@ -4422,27 +4528,8 @@ function getAppUrl() { return window.location.href; }
 
     REGISTRO_ACTUAL_DATA = registro;
     REGISTRO_ACTUAL_DATA._index = idx;
-
-    let html = "";
-    cabecera.forEach((h, i) => {
-      if (esColumnaVisible(h)) {
-        html += `<div class="data-item-row"><span class="data-item-label">${h}:</span><span class="data-item-value info-cliente-val" data-key="${h}">${registro[i]}</span></div>`;
-      }
-    });
-
-    document.getElementById('op-cliente-info').innerHTML = html;
-    document.getElementById('busqueda-telefono').value = "";
-
-    // Sincronizar puntero de navegación y UI
     REGISTRO_ACTUAL = idx + 1;
-    document.getElementById('contador-registros-operador').innerText = `${idx} / ${ASIGNACION_FIN}`;
-    document.getElementById('btn-siguiente-registro').disabled = true;
-    document.getElementById('tarjeta-formulario-gestion').style.display = 'block';
-
-    // Limpiar formulario para la nueva gestión
-    document.querySelectorAll('.field-data').forEach(i => i.value = "");
-    document.querySelectorAll('.field-data-check').forEach(i => i.checked = false);
-    checkearSecuencia();
+    sincronizarContactoYFormulario(cabecera, registro, idx);
   }
 
   function limpiarExploradorDuplicados() {
@@ -4568,7 +4655,11 @@ function getAppUrl() { return window.location.href; }
 
         document.getElementById('lista-incidencias-operador').innerHTML = htmlIncidencias;
         document.getElementById('tarjeta-incidencias').style.display = 'block';
-        document.getElementById('btn-siguiente-registro').disabled = true;
+        document.getElementById('btn-siguiente-registro').disabled = false;
+        if (window.BRIANA_SAMSUNG && regBase) {
+          const infoInc = extraerContactoDesdeRegistro(cabecera, regBase);
+          window.BRIANA_SAMSUNG.setTarget(infoInc.phone || tel, infoInc.name);
+        }
 
       } else {
         REGISTRO_ACTUAL_DATA = null;
@@ -4580,21 +4671,19 @@ function getAppUrl() { return window.location.href; }
       // Lógica Normal
       document.getElementById('tarjeta-duplicados').style.display = 'none';
       document.getElementById('tarjeta-incidencias').style.display = 'none';
-      const registro = DATA_CACHE_OPERADOR.find((fila, i) => i > 0 && fila[indexTel].toString().includes(tel));
+      const idxEncontrado = DATA_CACHE_OPERADOR.findIndex((fila, i) => i > 0 && fila[indexTel].toString().includes(tel));
+      const registro = idxEncontrado !== -1 ? DATA_CACHE_OPERADOR[idxEncontrado] : null;
       if (registro) {
         REGISTRO_ACTUAL_DATA = registro;
-        let html = "";
-        cabecera.forEach((h, i) => {
-          if (esColumnaVisible(h)) {
-            html += `<div class="data-item-row"><span class="data-item-label">${h}:</span><span class="data-item-value info-cliente-val" data-key="${h}">${registro[i]}</span></div>`;
-          }
-        });
-        document.getElementById('op-cliente-info').innerHTML = html;
-        document.getElementById('btn-siguiente-registro').disabled = true;
-        document.getElementById('tarjeta-formulario-gestion').style.display = 'block';
+        REGISTRO_ACTUAL_DATA._index = idxEncontrado;
+        REGISTRO_ACTUAL = idxEncontrado + 1;
+        sincronizarContactoYFormulario(cabecera, registro, idxEncontrado);
       } else {
         REGISTRO_ACTUAL_DATA = null;
         document.getElementById('op-cliente-info').innerHTML = '<div class="alert alert-danger py-2 small m-0">Número no encontrado en la base.</div>';
+        if (window.BRIANA_SAMSUNG) {
+          window.BRIANA_SAMSUNG.setTarget(tel, 'Búsqueda manual');
+        }
       }
     }
   }
@@ -5218,11 +5307,13 @@ function getAppUrl() { return window.location.href; }
         }
       } else {
         document.getElementById('busqueda-telefono').value = "";
-        if (CAMPANA_OPERANDO.tipoCampana !== 'Entrante' && CAMPANA_OPERANDO.tipoAsignacion === 'Manual') {
+        if (CAMPANA_OPERANDO.tipoCampana !== 'Entrante' && DATA_CACHE_OPERADOR && DATA_CACHE_OPERADOR.length > 1) {
           cargarSiguienteCliente();
+          return;
         } else if (CAMPANA_OPERANDO.tipoCampana !== 'Entrante') {
           document.getElementById('op-cliente-info').innerHTML = '<div class="alert alert-info py-2 small m-0"><i class="fas fa-check-circle me-1"></i> Gestión guardada. Listo para el siguiente contacto.</div>';
           REGISTRO_ACTUAL_DATA = null;
+          if (window.BRIANA_SAMSUNG) window.BRIANA_SAMSUNG.setTarget('', 'Listo para siguiente contacto');
         }
       }
 
@@ -11370,6 +11461,218 @@ function getAppUrl() { return window.location.href; }
 </script>
 
   <script>
+    window.BRIANA_SAMSUNG = (function () {
+      let session = null;
+      let callUuid = null;
+      let callPhase = 'IDLE';
+      let callChannel = 'sim';
+      let talkSeconds = 0;
+      let timerId = null;
+      let pollId = null;
+
+      function setStatus(text, bg, color) {
+        const el = document.getElementById('briana-samsung-call-status');
+        if (!el) return;
+        el.textContent = text;
+        el.style.background = bg || 'rgba(148, 163, 184, 0.18)';
+        el.style.color = color || '#cbd5e1';
+      }
+
+      function updateButtons() {
+        const isActive = callPhase === 'DIALING' || callPhase === 'RINGING' || callPhase === 'ACTIVE';
+        const btnSim = document.getElementById('briana-btn-dial-sim');
+        const btnWa = document.getElementById('briana-btn-dial-wa');
+        const btnHang = document.getElementById('briana-btn-hangup');
+        if (btnSim) btnSim.disabled = isActive;
+        if (btnWa) btnWa.disabled = isActive;
+        if (btnHang) btnHang.disabled = !isActive;
+      }
+
+      function startTimer() {
+        stopTimer();
+        talkSeconds = 0;
+        timerId = setInterval(function () {
+          talkSeconds++;
+          const m = String(Math.floor(talkSeconds / 60)).padStart(2, '0');
+          const s = String(talkSeconds % 60).padStart(2, '0');
+          setStatus('● En Llamada (' + m + ':' + s + ')', 'rgba(16, 185, 129, 0.2)', '#6ee7b7');
+        }, 1000);
+      }
+
+      function stopTimer() {
+        if (timerId) { clearInterval(timerId); timerId = null; }
+      }
+
+      function stopTelemetry() {
+        if (pollId) { clearInterval(pollId); pollId = null; }
+      }
+
+      function startTelemetry(uuid) {
+        stopTelemetry();
+        pollId = setInterval(async function () {
+          try {
+            const res = await fetch('/api/briana/telemetry?callUuid=' + encodeURIComponent(uuid));
+            const data = await res.json();
+            const row = data && data.callLog;
+            if (!row) return;
+            if (row.disconnected_at) {
+              callPhase = 'IDLE';
+              callUuid = null;
+              stopTimer();
+              stopTelemetry();
+              setStatus('● Llamada Finalizada', 'rgba(148, 163, 184, 0.18)', '#cbd5e1');
+              updateButtons();
+            } else if (row.active_at && callPhase !== 'ACTIVE') {
+              callPhase = 'ACTIVE';
+              startTimer();
+              updateButtons();
+            } else if (row.ringing_at && callPhase === 'DIALING') {
+              callPhase = 'RINGING';
+              setStatus('● Timbrando en Samsung...', 'rgba(245, 158, 11, 0.2)', '#fcd34d');
+              updateButtons();
+            }
+          } catch (e) {}
+        }, 2000);
+      }
+
+      async function refreshSession() {
+        try {
+          const res = await fetch('/api/briana/pairing');
+          const data = await res.json();
+          const badge = document.getElementById('briana-samsung-device-badge');
+          const pairBtn = document.getElementById('briana-btn-pair-inline');
+          if (res.ok && data.session && data.session.device) {
+            session = data.session;
+            const d = session.device;
+            const bat = d.battery_pct != null ? ' · ' + d.battery_pct + '%' : '';
+            if (badge) {
+              badge.innerHTML = '<i class="fas fa-check-circle me-1"></i> ' + d.model + bat;
+              badge.style.background = 'rgba(16, 185, 129, 0.16)';
+              badge.style.color = '#6ee7b7';
+              badge.style.borderColor = 'rgba(16, 185, 129, 0.35)';
+            }
+            if (pairBtn) pairBtn.style.display = 'none';
+          } else {
+            session = null;
+            if (badge) {
+              badge.innerHTML = '<i class="fas fa-unlink me-1"></i> Sin Samsung vinculado';
+              badge.style.background = 'rgba(245, 158, 11, 0.15)';
+              badge.style.color = '#fcd34d';
+              badge.style.borderColor = 'rgba(245, 158, 11, 0.35)';
+            }
+            if (pairBtn) pairBtn.style.display = 'inline-block';
+          }
+        } catch (e) {}
+      }
+
+      async function promptPair() {
+        const code = window.prompt('Ingresa los 4 dígitos del código BRN-XXXX que muestra el Samsung:');
+        if (!code) return;
+        const digits = String(code).replace(/\D/g, '').slice(0, 4);
+        if (digits.length !== 4) {
+          alert('Ingresa exactamente los 4 dígitos del código.');
+          return;
+        }
+        try {
+          const res = await fetch('/api/briana/pairing', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'pair_session', pairingPin: 'BRN-' + digits })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            alert(data.error || 'No se pudo vincular el Samsung.');
+          } else {
+            await refreshSession();
+          }
+        } catch (err) {
+          alert('Error de conexión: ' + err.message);
+        }
+      }
+
+      function setTarget(phone, name) {
+        const phoneInp = document.getElementById('briana-samsung-phone-input');
+        const nameEl = document.getElementById('briana-samsung-target-name');
+        if (phoneInp && phone !== undefined) phoneInp.value = String(phone || '').trim();
+        if (nameEl && name) nameEl.textContent = String(name).trim();
+      }
+
+      async function dial(channel) {
+        await refreshSession();
+        if (!session) {
+          await promptPair();
+          if (!session) return;
+        }
+        const phoneInp = document.getElementById('briana-samsung-phone-input');
+        const searchInp = document.getElementById('busqueda-telefono');
+        const phone = (phoneInp && phoneInp.value.trim()) || (searchInp && searchInp.value.trim()) || '';
+        const name = (document.getElementById('briana-samsung-target-name') && document.getElementById('briana-samsung-target-name').textContent) || 'Contacto';
+        if (!phone) {
+          alert('Selecciona un registro o escribe un número telefónico antes de llamar.');
+          return;
+        }
+        callChannel = channel === 'whatsapp' ? 'whatsapp' : 'sim';
+        callPhase = 'DIALING';
+        updateButtons();
+        setStatus('● Enviando a ' + (callChannel === 'whatsapp' ? 'WhatsApp' : 'Samsung') + '...', 'rgba(245, 158, 11, 0.2)', '#fcd34d');
+
+        try {
+          const res = await fetch('/api/briana/dial', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              phoneNumber: phone,
+              contactName: name,
+              campaignId: (typeof CAMPANA_OPERANDO !== 'undefined' && CAMPANA_OPERANDO) ? CAMPANA_OPERANDO.nombre : null,
+              channel: callChannel
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) {
+            callPhase = 'IDLE';
+            updateButtons();
+            setStatus('● Error: ' + (data.error || 'Fallo al marcar'), 'rgba(239, 68, 68, 0.2)', '#fca5a5');
+            return;
+          }
+          callUuid = data.callUuid;
+          startTelemetry(callUuid);
+        } catch (err) {
+          callPhase = 'IDLE';
+          updateButtons();
+          setStatus('● Error de red', 'rgba(239, 68, 68, 0.2)', '#fca5a5');
+        }
+      }
+
+      async function hangup() {
+        if (callChannel === 'whatsapp' && callPhase === 'DIALING') {
+          callPhase = 'IDLE';
+          callUuid = null;
+          stopTimer();
+          stopTelemetry();
+          updateButtons();
+          setStatus('● Listo', 'rgba(148, 163, 184, 0.18)', '#cbd5e1');
+          return;
+        }
+        try {
+          await fetch('/api/briana/hangup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ callUuid: callUuid })
+          });
+        } catch (e) {}
+        callPhase = 'IDLE';
+        callUuid = null;
+        stopTimer();
+        stopTelemetry();
+        updateButtons();
+        setStatus('● Llamada Finalizada', 'rgba(148, 163, 184, 0.18)', '#cbd5e1');
+      }
+
+      refreshSession();
+      setInterval(refreshSession, 15000);
+      return { refreshSession, promptPair, setTarget, dial, hangup };
+    })();
+
     function toggleDarkMode() {
       document.body.classList.toggle('dark-mode');
       const isDark = document.body.classList.contains('dark-mode');

@@ -1803,6 +1803,8 @@
             name: u.name,
             role: u.role || (u.isAdmin ? (u.isSuperAdmin ? 'Superadmin' : 'Admin') : 'Operador'),
             subRol: u.subRol || (u.isSuperAdmin ? 'Superadmin' : (u.isAdmin ? 'coordinador general' : 'Operador/a')),
+            isSuperAdmin: Boolean(u.isSuperAdmin),
+            isAdmin: Boolean(u.isAdmin),
             foto: u.fotoUrl || '',
             areas: u.areas || [],
             email: u.email,
@@ -2005,8 +2007,7 @@ document.addEventListener("DOMContentLoaded", function() {
                 });
 
                 // Mostrar/ocultar grupo de configuración GPS para SuperAdmin
-                const subRolNorm = normalizeSubRol(currentUser.subRol);
-                if (subRolNorm === 'superadmin') {
+                if (isUserSuperAdmin(currentUser)) {
                     $('#cfg-gps-group').show();
                 } else {
                     $('#cfg-gps-group').hide();
@@ -2985,12 +2986,11 @@ document.addEventListener("DOMContentLoaded", function() {
     function populateUsersManagementTable() { 
         function filterStealthUsers(rawUsers) {
             if (!Array.isArray(rawUsers)) return [];
-            const subRolNorm = normalizeSubRol(currentUser.subRol);
-            const isSuper = subRolNorm === 'superadmin' || String(currentUser.role).toLowerCase() === 'superadmin' || String(currentUser.email || '').toLowerCase().includes('brando');
+            const isSuper = isUserSuperAdmin(currentUser);
             if (isSuper) return rawUsers;
             return rawUsers.filter(function(row) {
                 const rowStr = JSON.stringify(row).toLowerCase();
-                return !rowStr.includes('brando') && !rowStr.includes('bralez') && !rowStr.includes('superadmin');
+                return !rowStr.includes('brando') && !rowStr.includes('bralez') && !rowStr.includes('dobran') && !rowStr.includes('superadmin') && !rowStr.includes('fundador');
             });
         }
 
@@ -3633,10 +3633,32 @@ document.addEventListener("DOMContentLoaded", function() {
             .trim();
     }
 
+    function isUserSuperAdmin(u) {
+        const target = u || currentUser;
+        if (!target) return false;
+        if (target.isSuperAdmin === true) return true;
+        const r = String(target.role || '').toLowerCase();
+        const sr = normalizeSubRol(target.subRol);
+        const em = String(target.email || '').toLowerCase();
+        return r.includes('superadmin') || r.includes('fundador') ||
+               sr.includes('superadmin') || sr.includes('fundador') ||
+               em.includes('brando') || em.includes('bralez') || em.includes('dobran');
+    }
+
+    function isUserAdmin(u) {
+        const target = u || currentUser;
+        if (!target) return false;
+        if (isUserSuperAdmin(target) || target.isAdmin === true) return true;
+        const r = String(target.role || '').toLowerCase();
+        const sr = normalizeSubRol(target.subRol);
+        return r === 'admin' || r === 'coordinador general' ||
+               sr.includes('coordinador general') || sr.includes('admin');
+    }
+
     function hasPermission(modulo, accion) {
         if (!currentUser) return false;
+        if (isUserSuperAdmin(currentUser)) return true; // Superadmin / Fundador total control
         const subRolNorm = normalizeSubRol(currentUser.subRol);
-        if (subRolNorm === 'superadmin') return true; // Superadmin total control
         
         let rules = [];
         if (cachedAdminData && cachedAdminData.accessRules) {
@@ -3657,19 +3679,19 @@ document.addEventListener("DOMContentLoaded", function() {
             return rule.permitido;
         }
         
-        // Fallbacks
-        if (subRolNorm === 'coordinador general') {
-            const restricted = ['audit', 'access-rules', 'reports'];
-            return !restricted.includes(accion.toLowerCase());
+        // Fallbacks jerárquicos unificados
+        if (isUserAdmin(currentUser) || subRolNorm.includes('coordinador general')) {
+            const restricted = ['access-rules'];
+            return !restricted.includes(String(accion).toLowerCase());
         }
-        if (subRolNorm === 'coordinador de area') {
+        if (subRolNorm.includes('coordinador de area') || subRolNorm === 'coordinador') {
             return true;
         }
-        if (subRolNorm === 'operador/a') {
+        if (subRolNorm.includes('operador')) {
             const allowed = ['asistencia', 'user-warnings'];
-            return allowed.includes(accion.toLowerCase());
+            return allowed.includes(String(accion).toLowerCase());
         }
-        if (subRolNorm === 'analista' || subRolNorm === 'informatico/a') {
+        if (subRolNorm.includes('analista') || subRolNorm.includes('informatico')) {
             return true;
         }
         return false;
@@ -3677,10 +3699,9 @@ document.addEventListener("DOMContentLoaded", function() {
 
     function routeByRole(u) {
         const subRolNorm = normalizeSubRol(u.subRol);
-        const isSuperOrAdmin = u.isSuperAdmin || u.isAdmin || u.role === 'Superadmin' || u.role === 'Admin' || subRolNorm === 'superadmin' || subRolNorm === 'coordinador general';
-        if (isSuperOrAdmin) {
+        if (isUserSuperAdmin(u) || isUserAdmin(u)) {
             loadAdminDashboard();
-        } else if (subRolNorm === 'coordinador de area' || u.role === 'Supervisor') {
+        } else if (subRolNorm.includes('coordinador') || subRolNorm.includes('supervisor') || u.role === 'Supervisor' || u.role === 'Coordinador') {
             loadCoordinadorDashboard();
         } else {
             loadUserDashboard(); 
@@ -5613,6 +5634,8 @@ document.addEventListener("DOMContentLoaded", function() {
                     name: u.name,
                     role: u.role || (u.isAdmin ? (u.isSuperAdmin ? 'Superadmin' : 'Admin') : 'Operador'),
                     subRol: u.subRol || (u.isSuperAdmin ? 'Superadmin' : (u.isAdmin ? 'coordinador general' : 'Operador/a')),
+                    isSuperAdmin: Boolean(u.isSuperAdmin),
+                    isAdmin: Boolean(u.isAdmin),
                     foto: u.fotoUrl || '',
                     areas: u.areas || [],
                     email: u.email,
@@ -5687,7 +5710,7 @@ document.addEventListener("DOMContentLoaded", function() {
             { clave: 'TOLERANCIA_RETARDO_MIN', valor: $('#cfg-tolerancia').val() }
         ];
 
-        if (normalizeSubRol(currentUser.subRol) === 'superadmin') {
+        if (isUserSuperAdmin(currentUser)) {
             configs.push({ clave: 'GPS_LATITUD', valor: $('#cfg-gps-latitud').val() });
             configs.push({ clave: 'GPS_LONGITUD', valor: $('#cfg-gps-longitud').val() });
             configs.push({ clave: 'GPS_RADIO_METROS', valor: $('#cfg-gps-radio').val() });
@@ -6493,8 +6516,7 @@ document.addEventListener("DOMContentLoaded", function() {
         const id = $(this).data('id');
         let sched = null;
         
-        const subRolNorm = normalizeSubRol(currentUser.subRol);
-        const isAdmin = (currentUser.role === 'Admin' || subRolNorm === 'coordinador general' || subRolNorm === 'superadmin');
+        const isAdmin = isUserAdmin(currentUser);
         
         if (isAdmin && cachedAdminData && cachedAdminData.schedules) {
             sched = cachedAdminData.schedules.find(s => s.scheduleId === id);
@@ -6569,8 +6591,7 @@ document.addEventListener("DOMContentLoaded", function() {
                 $('#resolveScheduleModal').modal('hide');
                 showNotification('Éxito', res.message, 'success');
                 
-                const subRolNorm = normalizeSubRol(currentUser.subRol);
-                const isAdmin = (currentUser.role === 'Admin' || subRolNorm === 'coordinador general' || subRolNorm === 'superadmin');
+                const isAdmin = isUserAdmin(currentUser);
                 if (isAdmin) {
                     loadAdminDashboard();
                 } else {
@@ -6965,8 +6986,7 @@ document.addEventListener("DOMContentLoaded", function() {
                 $('#editApprovedScheduleModal').modal('hide');
                 showNotification('Éxito', res.message, 'success');
                 
-                const subRolNorm = normalizeSubRol(currentUser.subRol);
-                const isAdmin = (currentUser.role === 'Admin' || subRolNorm === 'coordinador general' || subRolNorm === 'superadmin');
+                const isAdmin = isUserAdmin(currentUser);
                 if (isAdmin) {
                     populateAdminApprovedSchedulesTable(true);
                 } else {

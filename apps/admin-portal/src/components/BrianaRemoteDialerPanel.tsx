@@ -58,7 +58,15 @@ interface ContactQueueItem {
 
 type LiveCallPhase = 'IDLE' | 'DIALING' | 'RINGING' | 'ACTIVE' | 'DISCONNECTED';
 
-export function BrianaRemoteDialerPanel() {
+interface BrianaRemoteDialerPanelProps {
+  onSessionPaired?: (session: ActiveSession) => void;
+  onOpenCampaignForms?: () => void;
+}
+
+export function BrianaRemoteDialerPanel({
+  onSessionPaired,
+  onOpenCampaignForms,
+}: BrianaRemoteDialerPanelProps = {}) {
   // Vinculación de dispositivo
   const [loadingSession, setLoadingSession] = useState(true);
   const [session, setSession] = useState<ActiveSession | null>(null);
@@ -90,18 +98,21 @@ export function BrianaRemoteDialerPanel() {
   // Feedback / Toast
   const [notice, setNotice] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
-  const loadActiveSession = useCallback(async () => {
+  const loadActiveSession = useCallback(async (): Promise<ActiveSession | null> => {
     setLoadingSession(true);
     try {
       const res = await fetch('/api/briana/pairing');
       const data = await res.json();
       if (res.ok && data.session) {
         setSession(data.session);
+        return data.session;
       } else {
         setSession(null);
+        return null;
       }
     } catch {
       setSession(null);
+      return null;
     } finally {
       setLoadingSession(false);
     }
@@ -269,7 +280,10 @@ export function BrianaRemoteDialerPanel() {
       } else {
         setNotice({ type: 'success', text: data.message });
         setPinInput('');
-        await loadActiveSession();
+        const pairedSess = await loadActiveSession();
+        if (pairedSess && onSessionPaired) {
+          onSessionPaired(pairedSess);
+        }
       }
     } catch (err: any) {
       setNotice({ type: 'error', text: err.message });
@@ -518,14 +532,25 @@ export function BrianaRemoteDialerPanel() {
                 </div>
               </div>
 
-              <button
-                onClick={handleEndShift}
-                disabled={callPhase !== 'IDLE'}
-                className="px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900/80 border border-rose-800/60 text-rose-300 text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-40"
-              >
-                <Power className="w-3.5 h-3.5" />
-                <span>Cerrar Turno y Liberar Teléfono</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {onOpenCampaignForms && (
+                  <button
+                    onClick={onOpenCampaignForms}
+                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-lg shadow-sky-950/50 transition-all cursor-pointer"
+                  >
+                    <PhoneCall className="w-3.5 h-3.5" />
+                    <span>Abrir Encuestas & Campañas</span>
+                  </button>
+                )}
+                <button
+                  onClick={handleEndShift}
+                  disabled={callPhase !== 'IDLE'}
+                  className="px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900/80 border border-rose-800/60 text-rose-300 text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-40 cursor-pointer"
+                >
+                  <Power className="w-3.5 h-3.5" />
+                  <span>Cerrar Turno y Liberar Teléfono</span>
+                </button>
+              </div>
             </div>
 
             {/* Tarjeta Principal de Contacto + Marcador Bidireccional */}

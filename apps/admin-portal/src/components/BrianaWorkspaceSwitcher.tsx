@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, ExternalLink, PhoneCall, Smartphone, Globe, BarChart3 } from 'lucide-react';
+import { ArrowLeft, ExternalLink, PhoneCall, Smartphone, Globe, BarChart3, CheckCircle2 } from 'lucide-react';
 import { BrianaRemoteDialerPanel } from '@/components/BrianaRemoteDialerPanel';
 import { BrianaAdminDashboard } from '@/components/BrianaAdminDashboard';
 import { ModuleManualButton } from '@/components/ModuleManualButton';
@@ -14,6 +14,28 @@ interface BrianaWorkspaceSwitcherProps {
 
 export function BrianaWorkspaceSwitcher({ userEmail, canViewAdminDashboard = false }: BrianaWorkspaceSwitcherProps) {
   const [mode, setMode] = useState<'remote_sim' | 'admin_dashboard' | 'classic_spa'>('remote_sim');
+  const [pairedDevice, setPairedDevice] = useState<{ model: string; battery_pct?: number | null; network_type?: string | null } | null>(null);
+
+  const checkPairedSession = useCallback(async (autoRedirectIfPaired = false) => {
+    try {
+      const res = await fetch('/api/briana/pairing');
+      const data = await res.json();
+      if (res.ok && data.session?.device) {
+        setPairedDevice(data.session.device);
+        if (autoRedirectIfPaired) {
+          setMode('classic_spa');
+        }
+      } else {
+        setPairedDevice(null);
+      }
+    } catch {
+      // Silenciar fallo transitorio
+    }
+  }, []);
+
+  useEffect(() => {
+    checkPairedSession(true);
+  }, [checkPairedSession]);
 
   return (
     <div className="relative w-full h-screen bg-slate-950 flex flex-col overflow-hidden">
@@ -36,6 +58,16 @@ export function BrianaWorkspaceSwitcher({ userEmail, canViewAdminDashboard = fal
             <span className="hidden lg:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-sky-950 text-sky-300 border border-sky-800/60">
               ● SSO Activo ({userEmail})
             </span>
+            {pairedDevice && (
+              <button
+                onClick={() => setMode('remote_sim')}
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950/90 text-emerald-300 border border-emerald-700/70 hover:bg-emerald-900/70 transition-all cursor-pointer"
+                title="Administrar vinculación Samsung"
+              >
+                <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                <span>{pairedDevice.model} {pairedDevice.battery_pct != null ? `· ${pairedDevice.battery_pct}%` : ''}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -43,7 +75,7 @@ export function BrianaWorkspaceSwitcher({ userEmail, canViewAdminDashboard = fal
           {/* Selector de Modo */}
           <div className="flex items-center bg-slate-900 border border-slate-800 rounded-xl p-0.5">
             <button
-              onClick={() => setMode('remote_sim')}
+              onClick={() => { setMode('remote_sim'); checkPairedSession(false); }}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
                 mode === 'remote_sim'
                   ? 'bg-sky-600 text-white shadow-sm'
@@ -51,7 +83,19 @@ export function BrianaWorkspaceSwitcher({ userEmail, canViewAdminDashboard = fal
               }`}
             >
               <Smartphone className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Marcador SIM</span>
+              <span className="hidden sm:inline">{pairedDevice ? 'Terminal Samsung' : 'Vincular Samsung'}</span>
+            </button>
+
+            <button
+              onClick={() => setMode('classic_spa')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                mode === 'classic_spa'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Encuestas & Campañas</span>
             </button>
 
             {canViewAdminDashboard && (
@@ -67,18 +111,6 @@ export function BrianaWorkspaceSwitcher({ userEmail, canViewAdminDashboard = fal
                 <span className="hidden sm:inline">Dashboard Admin</span>
               </button>
             )}
-
-            <button
-              onClick={() => setMode('classic_spa')}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                mode === 'classic_spa'
-                  ? 'bg-slate-700 text-white shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Globe className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Briana Clásico</span>
-            </button>
           </div>
 
           <ModuleManualButton initialModuleId="briana" />
@@ -97,7 +129,13 @@ export function BrianaWorkspaceSwitcher({ userEmail, canViewAdminDashboard = fal
 
       {/* Área de Trabajo */}
       {mode === 'remote_sim' ? (
-        <BrianaRemoteDialerPanel />
+        <BrianaRemoteDialerPanel
+          onSessionPaired={(sess) => {
+            if (sess?.device) setPairedDevice(sess.device);
+            setMode('classic_spa');
+          }}
+          onOpenCampaignForms={() => setMode('classic_spa')}
+        />
       ) : mode === 'admin_dashboard' && canViewAdminDashboard ? (
         <BrianaAdminDashboard />
       ) : (
