@@ -1,5 +1,15 @@
 import { createClient } from '@supabase/supabase-js';
-import { getModuleFlags, ModuleFlag } from '@/lib/moduleFlags';
+import {
+  ALL_NEXUS_ROLES,
+  DEFAULT_FLAGS,
+  DEFAULT_MODAL_PERMISSIONS,
+  getGovernanceConfigAsync,
+  getModuleFlags,
+  GovernanceConfig,
+  ModalPermission,
+  ModuleFlag,
+  NexusRoleKey,
+} from '@/lib/moduleFlags';
 
 const DEFAULT_SUPABASE_URL = 'https://pzkqjdkphcwmblbyorbr.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY =
@@ -51,13 +61,43 @@ export interface UserRbacContext {
   userId: string;
   email: string;
   roleNames: string[];
+  normalizedRoles: NexusRoleKey[];
   isFundadorDev: boolean;
   isSuperAdmin: boolean;
   isAdminOrCoord: boolean;
   isSupervisorOrAbove: boolean;
 }
 
-export async function getUserRbacContext(supabase: any, user: { id: string; email?: string | null }): Promise<UserRbacContext> {
+export function normalizeNexusRoleKeys(roleNames: string[], isFundadorDev = false): NexusRoleKey[] {
+  const keys = new Set<NexusRoleKey>();
+  if (isFundadorDev) keys.add('fundador_dev');
+
+  for (const raw of roleNames) {
+    const r = String(raw || '').trim().toLowerCase();
+    if (!r) continue;
+    if (r === 'fundador_dev') keys.add('fundador_dev');
+    else if (r === 'superadmin') keys.add('superadmin');
+    else if (r === 'admin' || r === 'module_admin') keys.add('admin');
+    else if (r === 'coordinador_general') keys.add('coordinador_general');
+    else if (r === 'coordinador') keys.add('coordinador');
+    else if (r === 'supervisor') keys.add('supervisor');
+    else if (['analista_operador', 'multi_operator', 'operator', 'data_analyst', 'auditor'].includes(r)) {
+      keys.add('analista_operador');
+    }
+  }
+
+  if (keys.size === 0) keys.add('analista_operador');
+  return Array.from(keys);
+}
+
+function getRoleRank(key: NexusRoleKey): number {
+  return ALL_NEXUS_ROLES.find((r) => r.key === key)?.rank ?? 10;
+}
+
+export async function getUserRbacContext(
+  supabase: any,
+  user: { id: string; email?: string | null }
+): Promise<UserRbacContext> {
   const email = (user.email || '').toLowerCase();
 
   let roleNames: string[] = [];
@@ -70,15 +110,35 @@ export async function getUserRbacContext(supabase: any, user: { id: string; emai
     roleNames = [];
   }
 
+  // Fallback legacy si aún no tiene user_roles asignado
+  if (roleNames.length === 0) {
+    try {
+      const { data: leg } = await (supabase.from('usuarios') as any)
+        .select('rol, sub_rol')
+        .or(`email.eq.${email},usuario.eq.${email.split('@')[0]}`)
+        .maybeSingle();
+      if (leg) {
+        const legRol = String(leg.rol || '').toLowerCase();
+        const legSub = String(leg.sub_rol || '').toLowerCase();
+        if (legRol.includes('superadmin') || legSub.includes('superadmin')) roleNames.push('superadmin');
+        else if (legRol.includes('admin') || legSub.includes('coordinador general')) roleNames.push('admin');
+        else if (legSub.includes('coordinador')) roleNames.push('coordinador');
+        else if (legRol.includes('supervisor')) roleNames.push('supervisor');
+      }
+    } catch {}
+  }
+
   const isFundadorDev = isFounderEmail(email) || roleNames.includes('fundador_dev');
   const isSuperAdmin = isFundadorDev || roleNames.includes('superadmin');
   const isAdminOrCoord = isSuperAdmin || roleNames.some((r) => ADMIN_AND_COORD_ROLES.includes(r));
   const isSupervisorOrAbove = isAdminOrCoord || roleNames.some((r) => SUPERVISOR_AND_ABOVE_ROLES.includes(r));
+  const normalizedRoles = normalizeNexusRoleKeys(roleNames, isFundadorDev);
 
   return {
     userId: user.id,
     email,
     roleNames,
+    normalizedRoles,
     isFundadorDev,
     isSuperAdmin,
     isAdminOrCoord,
@@ -86,22 +146,89 @@ export async function getUserRbacContext(supabase: any, user: { id: string; emai
   };
 }
 
+export function evaluateModuleAccess(
+  flag: ModuleFlag | undefined,
+  rbac: UserRbacContext
+): boolean {
+  if (!flag) return true;
+
+  // Fundador Dev siempre conserva acceso total para probar y administrar
+  if (rbac.isFundadorDev) {
+    return true;
+  }
+
+  // Bloqueado exclusivamente para Fundador Dev (even if user is superadmin)
+  if (flag.onlyFounderDev) {
+    return false;
+  }
+
+  if (flag.status === 'maintenance') {
+    return false;
+  }
+
+  if (flag.status === 'testing') {
+    return rbac.isSuperAdmin && (!flag.allowedRoles || flag.allowedRoles.includes('superadmin'));
+  }
+
+  // Modo 'public': verificar matriz de roles explícitos o minRole
+  if (Array.isArray(flag.allowedRoles) && flag.allowedRoles.length > 0) {
+    return rbac.normalizedRoles.some((roleKey) => flag.allowedRoles!.includes(roleKey));
+  }
+
+  const userMaxRank = Math.max(...rbac.normalizedRoles.map(getRoleRank), 10);
+  return userMaxRank >= getRoleRank(flag.minRole || 'analista_operador');
+}
+
 export function checkModuleAccess(
   moduleId: string,
-  rbac: UserRbacContext
+  rbac: UserRbacContext,
+  governance?: GovernanceConfig
 ): { allowed: boolean; flag?: ModuleFlag } {
-  const flags = getModuleFlags();
-  const flag = flags[moduleId];
-  if (!flag) return { allowed: true };
+  const flag = governance?.modules?.[moduleId] || getModuleFlags()[moduleId] || DEFAULT_FLAGS[moduleId];
+  return {
+    allowed: evaluateModuleAccess(flag, rbac),
+    flag,
+  };
+}
 
-  // Fundador Dev y Superadmin siempre tienen acceso para probar módulos en modo 'testing' o 'maintenance'
-  if (rbac.isFundadorDev || rbac.isSuperAdmin) {
-    return { allowed: true, flag };
+export async function checkModuleAccessAsync(
+  moduleId: string,
+  rbac: UserRbacContext,
+  supabase?: any
+): Promise<{ allowed: boolean; flag?: ModuleFlag; governance: GovernanceConfig }> {
+  const governance = await getGovernanceConfigAsync(supabase);
+  const flag = governance.modules[moduleId] || DEFAULT_FLAGS[moduleId];
+  return {
+    allowed: evaluateModuleAccess(flag, rbac),
+    flag,
+    governance,
+  };
+}
+
+export function canAccessModal(
+  modalId: string,
+  rbac: UserRbacContext,
+  governance?: GovernanceConfig
+): boolean {
+  const modalCfg: ModalPermission | undefined =
+    governance?.modals?.[modalId] || DEFAULT_MODAL_PERMISSIONS[modalId];
+
+  // La consola de gobernanza y cualquier modal siempre están accesibles para Fundador Dev
+  if (rbac.isFundadorDev) {
+    return modalCfg ? modalCfg.enabled || modalId === 'module_governance_modal' : true;
   }
 
-  if (flag.status === 'testing' || flag.status === 'maintenance') {
-    return { allowed: false, flag };
+  if (!modalCfg || !modalCfg.enabled) {
+    return false;
   }
 
-  return { allowed: true, flag };
+  if (modalCfg.onlyFounderDev) {
+    return false;
+  }
+
+  if (Array.isArray(modalCfg.allowedRoles)) {
+    return rbac.normalizedRoles.some((r) => modalCfg.allowedRoles.includes(r));
+  }
+
+  return false;
 }

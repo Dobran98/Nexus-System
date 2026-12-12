@@ -26,8 +26,13 @@ import { EncuestasHeaderButton } from '@/components/EncuestasHeaderButton';
 import { ModuleGovernanceButton } from '@/components/ModuleGovernanceButton';
 import { ModuleManualButton } from '@/components/ModuleManualButton';
 import { WorkstationQuickActions } from '@/components/WorkstationQuickActions';
-import { getModuleFlags } from '@/lib/moduleFlags';
-import { isFounderEmail } from '@/lib/rbac';
+import { getGovernanceConfigAsync } from '@/lib/moduleFlags';
+import {
+  canAccessModal,
+  checkModuleAccess,
+  getUserRbacContext,
+  isFounderEmail,
+} from '@/lib/rbac';
 import { createSupabaseServerClient } from '@intranet/auth/server';
 import { redirect } from 'next/navigation';
 
@@ -195,23 +200,57 @@ export default async function AdminHomePage() {
     reclasifTasksCount = 0;
   }
 
-  // Lógica de Permisos Especiales y Visibilidad
+  // Contexto RBAC oficial y Gobernanza persistente en Supabase
+  const [rbac, governance] = await Promise.all([
+    getUserRbacContext(supabase, user),
+    getGovernanceConfigAsync(supabase),
+  ]);
+
   const userEmail = (user?.email || '').toLowerCase();
-  const isBrando = isFounderEmail(userEmail);
-  const isFundadorDev = isBrando || roles.includes('fundador_dev');
-  const isSuperAdmin = roles.includes('superadmin') || isFundadorDev;
+  const isBrando = isFounderEmail(userEmail) || rbac.isFundadorDev;
+  const isFundadorDev = rbac.isFundadorDev;
+  const isSuperAdmin = rbac.isSuperAdmin;
   const isModuleAdmin = roles.includes('module_admin') || roles.includes('admin') || isSuperAdmin;
-  const isCoordinadorGeneral = legacyUser?.sub_rol?.toLowerCase().includes('coordinador general') || isSuperAdmin;
+  const isCoordinadorGeneral = legacyUser?.sub_rol?.toLowerCase().includes('coordinador general') || roles.includes('coordinador_general') || isSuperAdmin;
   const isCoordinador = roles.includes('coordinador') || isCoordinadorGeneral;
 
-  // Gestión de Usuarios: SOLO visible para Admin, Superadmin y Coordinador General
-  // (Oculta para operadores, analistas, RRHH e informática general)
   const canManageUsers = isSuperAdmin || isModuleAdmin || isCoordinadorGeneral;
+  const moduleFlags = governance.modules;
 
-  // Estados de visibilidad de módulos (Feature Flags gobernados por el Fundador Dev)
-  const moduleFlags = getModuleFlags();
+  // Permisos efectivos por Módulo (respetando Solo Dev/Fundador, Testing, Mantenimiento y matriz de Roles)
+  const canAsys = checkModuleAccess('asys', rbac, governance).allowed;
+  const canBriana = checkModuleAccess('briana', rbac, governance).allowed;
+  const canOriana = checkModuleAccess('oriana', rbac, governance).allowed;
+  const canReclas = checkModuleAccess('reclasificacion', rbac, governance).allowed;
+  const canElec = checkModuleAccess('elecciones', rbac, governance).allowed;
+  const canJade = checkModuleAccess('jade', rbac, governance).allowed;
+  const canIngest = checkModuleAccess('ingest', rbac, governance).allowed;
+  const canUsersMod = canManageUsers && checkModuleAccess('users', rbac, governance).allowed;
+  const canProfileMod = checkModuleAccess('profile', rbac, governance).allowed;
+
+  // Permisos efectivos por Modal (configurables desde Gobernanza Fundador Dev)
+  const canManualesModal = canAccessModal('manuales_modal', rbac, governance);
+  const canEncuestasModal = canAccessModal('encuestas_modal', rbac, governance);
+  const canGovModal = canAccessModal('module_governance_modal', rbac, governance);
+  const canAvisoModal = canAccessModal('emitir_aviso_modal', rbac, governance);
+  const canNotifModal = canAccessModal('notificaciones_modal', rbac, governance);
+  const canWorkstationModal = canAccessModal('workstation_quick_actions', rbac, governance);
 
   function renderModuleBadge(flag?: any, defaultText: string = '● Activo Ahora') {
+    if (flag?.status === 'maintenance') {
+      return (
+        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-950/90 text-rose-300 border border-rose-800 uppercase tracking-wide">
+          ● En Mantenimiento
+        </span>
+      );
+    }
+    if (flag?.onlyFounderDev) {
+      return (
+        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/90 text-amber-300 border border-amber-700 uppercase tracking-wide">
+          ● Solo Dev / Fundador
+        </span>
+      );
+    }
     if (!flag || flag.status === 'public') {
       return (
         <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800 uppercase tracking-wide">
@@ -219,16 +258,9 @@ export default async function AdminHomePage() {
         </span>
       );
     }
-    if (flag.status === 'testing') {
-      return (
-        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/90 text-amber-300 border border-amber-800 uppercase tracking-wide">
-          ● Solo Pruebas Dev
-        </span>
-      );
-    }
     return (
-      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-950/90 text-rose-300 border border-rose-800 uppercase tracking-wide">
-        ● En Mantenimiento
+      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/90 text-amber-300 border border-amber-800 uppercase tracking-wide">
+        ● Solo Pruebas Dev
       </span>
     );
   }
@@ -277,25 +309,28 @@ export default async function AdminHomePage() {
 
           <div className="flex items-center space-x-3">
             {/* 📖 Manuales Operativos Contextuales */}
-            <ModuleManualButton />
+            {canManualesModal && <ModuleManualButton />}
 
-            {/* 📋 Sondeos & Encuestas Operativas (Analistas, Supervisores y Directores) */}
-            <EncuestasHeaderButton
-              canManage={isCoordinador || isCoordinadorGeneral || isModuleAdmin || isSuperAdmin || isFundadorDev}
-              currentUserEmail={user?.email || ''}
-            />
+            {/* 📋 Sondeos & Encuestas Operativas (según permisos de modales configurados) */}
+            {canEncuestasModal && (
+              <EncuestasHeaderButton
+                canManage={isCoordinador || isCoordinadorGeneral || isModuleAdmin || isSuperAdmin || isFundadorDev}
+                currentUserEmail={user?.email || ''}
+              />
+            )}
 
-            {/* 🎛️ Consola de Gobernanza de Módulos (Solo Fundador Dev & Superadmin) */}
+            {/* 🎛️ Consola de Gobernanza Dev (Solo Fundador Dev & roles autorizados) */}
             <ModuleGovernanceButton
               isSuperAdmin={isSuperAdmin}
               isFundadorDev={isFundadorDev}
+              canOpen={canGovModal}
             />
 
-            {/* 📢 Botón Rápido de Aviso para Administradores / Superadmin */}
-            <AdminHeaderActions canEmitAviso={isSuperAdmin} currentUserEmail={user?.email || ''} />
+            {/* 📢 Botón Rápido de Aviso para roles autorizados */}
+            <AdminHeaderActions canEmitAviso={canAvisoModal} currentUserEmail={user?.email || ''} />
 
             {/* 🔔 Centro de Notificaciones y Tareas */}
-            <NotificationCenter />
+            {canNotifModal && <NotificationCenter />}
 
             <div className="flex items-center space-x-3 pl-2 border-l border-slate-800">
               <div className="text-right hidden sm:block">
@@ -349,21 +384,31 @@ export default async function AdminHomePage() {
 
             {/* Datos Técnicos de la Estación y Botón Iniciar Estación */}
             <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-              <WorkstationQuickActions
-                todayAttendance={todayAttendance}
-                attendanceState={attendanceState}
-                currentUsername={currentUsername}
-                userExtension={userExtension}
-                userArea={userAreas[0] || 'Sede Central'}
-                turno={legacyUser?.turno || 'Mañana'}
-                brianaTasksCount={brianaTasksCount}
-                reclasifTasksCount={reclasifTasksCount}
-                isBrando={isBrando}
-              />
-              <span className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-sky-300 flex items-center gap-1.5">
-                <Phone className="w-3.5 h-3.5 text-sky-400" />
-                <span>{userExtension ? `Ext: ${userExtension}` : 'Sin PBX'}</span>
-              </span>
+              {canWorkstationModal && (
+                <WorkstationQuickActions
+                  todayAttendance={todayAttendance}
+                  attendanceState={attendanceState}
+                  currentUsername={currentUsername}
+                  userExtension={userExtension}
+                  userArea={userAreas[0] || 'Sede Central'}
+                  turno={legacyUser?.turno || 'Mañana'}
+                  brianaTasksCount={brianaTasksCount}
+                  reclasifTasksCount={reclasifTasksCount}
+                  isBrando={isBrando}
+                  allowedModules={{
+                    asys: canAsys,
+                    briana: canBriana,
+                    oriana: canOriana,
+                    reclasificacion: canReclas,
+                  }}
+                />
+              )}
+              {canBriana && (
+                <span className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-sky-300 flex items-center gap-1.5">
+                  <Phone className="w-3.5 h-3.5 text-sky-400" />
+                  <span>{userExtension ? `Ext: ${userExtension}` : 'Sin PBX'}</span>
+                </span>
+              )}
               <span className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 flex items-center gap-1.5">
                 <MapPin className="w-3.5 h-3.5 text-indigo-400" />
                 <span>{userAreas[0] || 'Sede Central'}</span>
@@ -371,12 +416,13 @@ export default async function AdminHomePage() {
             </div>
           </div>
 
-          {/* Despacho del Día ("¿Qué me toca hoy?") */}
+          {/* Despacho del Día (filtrado dinámicamente según permisos y módulos visibles) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {/* 1. Asys Check-in */}
+            {canAsys && (
             <div className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800/80 flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-mono uppercase text-slate-400 font-bold block">1. Asistencia Asys</span>
+                <span className="text-[10px] font-mono uppercase text-slate-400 font-bold block">Asistencia Asys</span>
                 <span className={`text-xs font-semibold block mt-0.5 ${attendanceState.isDentro
                   ? 'text-emerald-400 font-bold'
                   : (attendanceState.hasSalida ? 'text-slate-400 font-bold' : 'text-amber-400 font-bold')
@@ -403,11 +449,13 @@ export default async function AdminHomePage() {
                 {attendanceState.isDentro ? 'Marcar Salida' : (attendanceState.hasSalida ? 'Ver Registro' : 'Marcar Ahora')}
               </Link>
             </div>
+            )}
 
             {/* 2. Telefonía Briana */}
+            {canBriana && (
             <div className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800/80 flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-mono uppercase text-sky-400 font-bold block">2. Telefonía Briana</span>
+                <span className="text-[10px] font-mono uppercase text-sky-400 font-bold block">Telefonía Briana</span>
                 <span className="text-xs font-semibold text-white block mt-0.5">
                   {brianaTasksCount > 0 ? `${brianaTasksCount} llamadas asignadas` : 'Terminal Listo'}
                 </span>
@@ -422,11 +470,13 @@ export default async function AdminHomePage() {
                 Abrir Discador
               </Link>
             </div>
+            )}
 
             {/* 3. Oriana Auditoría */}
+            {canOriana && (
             <div className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800/80 flex items-center justify-between">
               <div>
-                <span className="text-[10px] font-mono uppercase text-indigo-400 font-bold block">3. Analítica Oriana</span>
+                <span className="text-[10px] font-mono uppercase text-indigo-400 font-bold block">Analítica Oriana</span>
                 <span className="text-xs font-semibold text-white block mt-0.5">
                   Validación Habilitada
                 </span>
@@ -441,26 +491,29 @@ export default async function AdminHomePage() {
                 Ver Lotes
               </Link>
             </div>
+            )}
 
             {/* 4. Reclasificación & Especiales */}
+            {canReclas && (
             <div className={`p-3.5 rounded-2xl bg-slate-950/60 border flex items-center justify-between transition-all ${reclasifTasksCount > 0 ? 'border-amber-500/60 shadow-lg shadow-amber-950/30' : 'border-slate-800/80'
               }`}>
               <div>
-                <span className="text-[10px] font-mono uppercase text-amber-400 font-bold block">4. Reclasificación</span>
+                <span className="text-[10px] font-mono uppercase text-amber-400 font-bold block">Reclasificación</span>
                 <span className="text-xs font-semibold text-white block mt-0.5">
-                  {reclasifTasksCount > 0 ? `${reclasifTasksCount} casos asignados` : (isBrando ? 'Dev Activo' : 'En cola')}
+                  {reclasifTasksCount > 0 ? `${reclasifTasksCount} casos asignados` : 'Triage Activo'}
                 </span>
                 <span className="text-[10px] text-slate-500 block">
                   Triage de incidencias
                 </span>
               </div>
               <Link
-                href={isBrando ? '/reclasificacion' : '#'}
+                href="/reclasificacion"
                 className="px-3 py-1.5 rounded-xl bg-amber-950/60 text-amber-300 border border-amber-800/60 hover:bg-amber-900/60 text-xs font-semibold transition-all"
               >
-                {isBrando ? 'Abrir Triage' : 'En cola'}
+                Abrir Triage
               </Link>
             </div>
+            )}
           </div>
         </section>
 
@@ -479,7 +532,8 @@ export default async function AdminHomePage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
 
-            {/* 🟢 MÓDULO 1: ASISTENCIA (ACTIVO) */}
+            {/* 🟢 MÓDULO 1: ASISTENCIA (ASYS) */}
+            {canAsys && (
             <Link
               href="/asistencia"
               className="group relative flex flex-col justify-between p-7 rounded-2xl bg-slate-900 border-2 border-emerald-500/60 hover:border-emerald-400 hover:-translate-y-1 hover:shadow-2xl hover:shadow-emerald-950/40 transition-all duration-300"
@@ -519,8 +573,10 @@ export default async function AdminHomePage() {
                 </span>
               </div>
             </Link>
+            )}
 
-            {/* 🟢 MÓDULO 2: LLAMADAS Y BRIANA (ACTIVO) */}
+            {/* 🟢 MÓDULO 2: LLAMADAS Y BRIANA */}
+            {canBriana && (
             <Link
               href="/llamadas"
               className="group relative flex flex-col justify-between p-7 rounded-2xl bg-slate-900 border-2 border-sky-500/60 hover:border-sky-400 hover:-translate-y-1 hover:shadow-2xl hover:shadow-sky-950/40 transition-all duration-300"
@@ -560,8 +616,10 @@ export default async function AdminHomePage() {
                 </span>
               </div>
             </Link>
+            )}
 
-            {/* 🟢 MÓDULO 3: ORIANA ANALYTICS (ACTIVO) */}
+            {/* 🟢 MÓDULO 3: ORIANA ANALYTICS */}
+            {canOriana && (
             <Link
               href="/oriana"
               className="group relative flex flex-col justify-between p-7 rounded-2xl bg-slate-900 border-2 border-indigo-500/60 hover:border-indigo-400 hover:-translate-y-1 hover:shadow-2xl hover:shadow-indigo-950/40 transition-all duration-300"
@@ -594,8 +652,10 @@ export default async function AdminHomePage() {
                 </span>
               </div>
             </Link>
+            )}
 
             {/* 🟢 MÓDULO 4: PERFIL Y COOLDOWN (ENLAZADO A ASYS) */}
+            {canProfileMod && (
             <Link
               href="/profile"
               className="group relative flex flex-col justify-between p-7 rounded-2xl bg-slate-900 border-2 border-teal-500/60 hover:border-teal-400 hover:-translate-y-1 hover:shadow-2xl hover:shadow-teal-950/40 transition-all duration-300"
@@ -630,9 +690,10 @@ export default async function AdminHomePage() {
                 </span>
               </div>
             </Link>
+            )}
 
-            {/* 🔒 MÓDULO 5: INGESTA MASIVA (EXCLUSIVO PARA SUPERADMIN BRANDO) */}
-            {isBrando && (
+            {/* 🔒 MÓDULO 5: INGESTA MASIVA */}
+            {canIngest && (
               <Link
                 href="/ingest"
                 className="group relative flex flex-col justify-between p-7 rounded-2xl bg-slate-900 border-2 border-purple-500/60 hover:border-purple-400 hover:-translate-y-1 hover:shadow-2xl hover:shadow-purple-950/40 transition-all duration-300"
@@ -669,8 +730,8 @@ export default async function AdminHomePage() {
               </Link>
             )}
 
-            {/* 🛡️ MÓDULO 6: GESTIÓN DE USUARIOS (SOLO ADMIN, SUPERADMIN Y COORD. GENERAL) */}
-            {canManageUsers && (
+            {/* 🛡️ MÓDULO 6: GESTIÓN DE USUARIOS (SOLO ROLES AUTORIZADOS) */}
+            {canUsersMod && (
               <Link
                 href="/users"
                 className="group relative flex flex-col justify-between p-7 rounded-2xl bg-slate-900/90 border border-slate-800/80 hover:border-blue-500/50 hover:shadow-xl hover:shadow-blue-950/20 transition-all"
@@ -705,8 +766,8 @@ export default async function AdminHomePage() {
               </Link>
             )}
 
-            {/* 🚧 MÓDULO 7: RECLASIFICACIÓN (EXCLUSIVO PARA DESARROLLADOR BRANDO) */}
-            {isBrando && (
+            {/* 🚧 MÓDULO 7: RECLASIFICACIÓN */}
+            {canReclas && (
               <Link
                 href="/reclasificacion"
                 className="group relative flex flex-col justify-between p-7 rounded-2xl bg-slate-900 border-2 border-amber-500/60 hover:border-amber-400 hover:-translate-y-1 hover:shadow-2xl hover:shadow-amber-950/40 transition-all duration-300"
@@ -739,8 +800,8 @@ export default async function AdminHomePage() {
               </Link>
             )}
 
-            {/* 🚧 MÓDULO 8: GESTIÓN DE ELECCIONES (EXCLUSIVO PARA DESARROLLADOR BRANDO) */}
-            {isBrando && (
+            {/* 🚧 MÓDULO 8: GESTIÓN DE ELECCIONES */}
+            {canElec && (
               <Link
                 href="/elecciones"
                 className="group relative flex flex-col justify-between p-7 rounded-2xl bg-slate-900 border-2 border-cyan-500/60 hover:border-cyan-400 hover:-translate-y-1 hover:shadow-2xl hover:shadow-cyan-950/40 transition-all duration-300"
@@ -774,6 +835,7 @@ export default async function AdminHomePage() {
             )}
 
             {/* 💎 MÓDULO 9: JADE — CONTROL, PLANIFICACIÓN & RENDICIÓN */}
+            {canJade && (
             <Link
               href="/planificacion"
               className="group relative flex flex-col justify-between p-7 rounded-2xl bg-slate-900 border border-emerald-500/40 hover:border-emerald-400 hover:-translate-y-1 hover:shadow-2xl hover:shadow-emerald-950/40 transition-all duration-300"
@@ -804,6 +866,7 @@ export default async function AdminHomePage() {
                 <ArrowRight className="h-4 w-4 group-hover:translate-x-1 transition-transform" />
               </div>
             </Link>
+            )}
 
           </div>
         </section>

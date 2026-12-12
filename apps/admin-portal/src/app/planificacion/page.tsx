@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { ArrowLeft, ExternalLink, Compass, ShieldCheck, Database, FileSpreadsheet, Sparkles } from 'lucide-react';
 import { createSupabaseServerClient } from '@intranet/auth/server';
 import { redirect } from 'next/navigation';
-import { getUserRbacContext, checkModuleAccess } from '@/lib/rbac';
+import { getUserRbacContext, checkModuleAccessAsync } from '@/lib/rbac';
 import { ModuleBlockedScreen } from '@/components/ModuleBlockedScreen';
 import { ModuleManualButton } from '@/components/ModuleManualButton';
 
@@ -30,7 +30,7 @@ export default async function PlanificacionPortalPage() {
   }
 
   const rbac = await getUserRbacContext(supabase, user);
-  const access = checkModuleAccess('jade', rbac);
+  const access = await checkModuleAccessAsync('jade', rbac, supabase);
   if (!access.allowed && access.flag) {
     return (
       <ModuleBlockedScreen

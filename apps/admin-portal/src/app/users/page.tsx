@@ -132,8 +132,24 @@ export default function UsersManagementPage() {
     areas: ['Todas'],
   });
 
-  // Control Administrativo ASYS en Intranet
+  // Control Administrativo ASYS y Gobernanza de Modales en Intranet
   const [isAsysControlOpen, setIsAsysControlOpen] = useState(false);
+  const [allowedModals, setAllowedModals] = useState<Record<string, boolean>>({
+    asys_admin_bridge_modal: false,
+    emitir_aviso_modal: false,
+    notificaciones_modal: false,
+  });
+
+  useEffect(() => {
+    fetch('/api/admin/module-flags')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.success && data.allowed_modals) {
+          setAllowedModals((prev) => ({ ...prev, ...data.allowed_modals }));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>, target: 'create' | 'edit') => {
     const file = e.target.files?.[0];
@@ -601,13 +617,15 @@ export default function UsersManagementPage() {
           </div>
 
           <div className="flex items-center space-x-2.5">
-            <button
-              onClick={() => setIsAsysControlOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-950/40 hover:bg-emerald-900/60 border border-emerald-800/60 text-emerald-300 font-bold text-xs transition-all cursor-pointer"
-            >
-              <QrCode className="w-4 h-4 text-emerald-400" />
-              <span>Control ASYS</span>
-            </button>
+            {allowedModals.asys_admin_bridge_modal && (
+              <button
+                onClick={() => setIsAsysControlOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-950/40 hover:bg-emerald-900/60 border border-emerald-800/60 text-emerald-300 font-bold text-xs transition-all cursor-pointer"
+              >
+                <QrCode className="w-4 h-4 text-emerald-400" />
+                <span>Control ASYS</span>
+              </button>
+            )}
 
             <button
               onClick={() => {
@@ -631,15 +649,17 @@ export default function UsersManagementPage() {
               <span>Purga 500MB</span>
             </button>
 
-            <button
-              onClick={() => setIsBroadcastOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/60 text-rose-300 font-bold text-xs transition-all cursor-pointer"
-            >
-              <Megaphone className="w-4 h-4 text-rose-400" />
-              <span>Emitir Aviso</span>
-            </button>
+            {allowedModals.emitir_aviso_modal && (
+              <button
+                onClick={() => setIsBroadcastOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/60 text-rose-300 font-bold text-xs transition-all cursor-pointer"
+              >
+                <Megaphone className="w-4 h-4 text-rose-400" />
+                <span>Emitir Aviso</span>
+              </button>
+            )}
 
-            <NotificationCenter />
+            {allowedModals.notificaciones_modal && <NotificationCenter />}
             <button
               onClick={() => setIsCreateOpen(true)}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs shadow-lg shadow-blue-900/30 transition-all cursor-pointer"
@@ -1784,7 +1804,7 @@ export default function UsersManagementPage() {
       )}
 
       {/* ── MODAL DE EMISIÓN DE AVISOS / BROADCAST ── */}
-      {isBroadcastOpen && (
+      {allowedModals.emitir_aviso_modal && isBroadcastOpen && (
         <ModalPortal>
           <div className="fixed inset-0 z-[9999] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
             <div className="w-full max-w-xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-5 relative max-h-[90vh] overflow-y-auto my-auto">
@@ -2003,11 +2023,13 @@ export default function UsersManagementPage() {
         </ModalPortal>
       )}
 
-      <AsysAdminBridgeModal
-        isOpen={isAsysControlOpen}
-        onClose={() => setIsAsysControlOpen(false)}
-        usersList={users}
-      />
+      {allowedModals.asys_admin_bridge_modal && (
+        <AsysAdminBridgeModal
+          isOpen={isAsysControlOpen}
+          onClose={() => setIsAsysControlOpen(false)}
+          usersList={users}
+        />
+      )}
     </div>
   );
 }

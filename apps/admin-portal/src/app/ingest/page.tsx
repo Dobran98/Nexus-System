@@ -2,7 +2,7 @@ import React from 'react';
 import { redirect } from 'next/navigation';
 import { createSupabaseServerClient } from '@intranet/auth/server';
 import { BulkDataIngestor } from '@/components/BulkDataIngestor';
-import { getUserRbacContext, checkModuleAccess } from '@/lib/rbac';
+import { getUserRbacContext, checkModuleAccessAsync } from '@/lib/rbac';
 import { ModuleBlockedScreen } from '@/components/ModuleBlockedScreen';
 
 export const metadata = {
@@ -28,11 +28,7 @@ export default async function IngestPage() {
   }
 
   const rbac = await getUserRbacContext(supabase, user);
-  if (!rbac.isSuperAdmin && !rbac.isFundadorDev) {
-    redirect('/unauthorized');
-  }
-
-  const access = checkModuleAccess('ingest', rbac);
+  const access = await checkModuleAccessAsync('ingest', rbac, supabase);
   if (!access.allowed && access.flag) {
     return (
       <ModuleBlockedScreen
@@ -41,6 +37,9 @@ export default async function IngestPage() {
         message={access.flag.maintenance_message}
       />
     );
+  }
+  if (!rbac.isSuperAdmin && !rbac.isFundadorDev) {
+    redirect('/unauthorized');
   }
 
   const defaultCampaignId = 'c1b2a3d4-e5f6-4a5b-8c9d-0e1f2a3b4c5d';

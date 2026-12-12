@@ -29,15 +29,35 @@ window.mostrarTarjetaIngresoOriana = function(userData) {
   `;
 };
 
+function classifyOrianaRole(rawRol, ssoMeta) {
+  const rolUp = String(rawRol || '').toUpperCase().trim();
+  const isSuper = Boolean(
+    ssoMeta?.isFounder ||
+    ssoMeta?.isSuperAdmin ||
+    ssoMeta?.isAdmin ||
+    rolUp.includes('FUNDADOR') ||
+    rolUp.includes('SUPER') ||
+    rolUp.includes('DEV') ||
+    rolUp.includes('ADMIN') ||
+    rolUp.includes('COORDINADOR')
+  );
+  const isAdmin = Boolean(isSuper || rolUp.includes('SUPERVISOR'));
+  const isPureAnalyst = !isAdmin && rolUp.includes('ANALISTA') && !rolUp.includes('OPERADOR');
+  const ruleKey = isAdmin ? 'ADMIN' : (isPureAnalyst ? 'ANALISTA' : 'OPERADOR');
+  return { rolUp, isSuper, isAdmin, isPureAnalyst, ruleKey };
+}
+
 window.confirmarIngresoOriana = function() {
   if (!window._ssoUserTemp) return;
   const u = window._ssoUserTemp;
-  const areaId = u.isAdmin ? 'ADMIN' : (u.areas?.[0] || 'GENERAL');
+  const roleInfo = classifyOrianaRole(u.role, u);
+  const areaId = roleInfo.isAdmin ? 'ADMIN' : (u.areas?.[0] || 'GENERAL');
   completarSesion({
     usuario: u.username,
     nombre: u.name,
-    rol: u.role || 'Admin',
-    turno: u.turno || 'General'
+    rol: u.role || 'Operador',
+    turno: u.turno || 'General',
+    _ssoMeta: u
   }, areaId);
 };
 
@@ -339,8 +359,8 @@ window.confirmarIngresoOriana = function() {
       btn.disabled = false; btn.innerText = 'Ingresar'; loader.style.display = 'none';
       if (!r.success) return mostrarMsgLogin(r.message);
 
-      const rolUp = String(r.rol).toUpperCase();
-      const esAdmin = rolUp.includes('ADMIN');
+      const roleInfo = classifyOrianaRole(r.rol);
+      const esAdmin = roleInfo.isAdmin;
 
       if (!esAdmin) {
         // Operadores y Analistas: Cargar y requerir selección de Área
@@ -384,10 +404,14 @@ window.confirmarIngresoOriana = function() {
   function completarSesion(r, areaOId) {
     const loginEl = document.getElementById('login-user');
     const uVal = r.usuario || (loginEl && loginEl.value ? loginEl.value.trim() : '') || 'usuario';
-    cUser = { u: uVal, id: areaOId, n: r.nombre, r: r.rol, t: r.turno };
+    const roleInfo = classifyOrianaRole(r.rol, r._ssoMeta);
+    cUser = { u: uVal, id: areaOId, n: r.nombre, r: r.rol, t: r.turno, roleInfo };
 
     document.getElementById('login-overlay').classList.add('hidden');
     document.getElementById('app-main').classList.remove('hidden');
+
+    // Resetear visibilidad de privilegios antes de aplicar el rol actual
+    document.querySelectorAll('.admin-only, .super-admin-only').forEach(e => e.classList.add('hidden'));
 
     // Mostrar datos del usuario
     document.getElementById('user-display').innerText = r.nombre;
@@ -399,17 +423,18 @@ window.confirmarIngresoOriana = function() {
     sbRole.innerText = r.rol;
     document.getElementById('sidebar-turno').innerText = 'Turno: ' + r.turno;
 
-    const rolUp = String(r.rol).toUpperCase();
-    if (rolUp.includes('ADMIN')) {
+    if (roleInfo.isSuper) {
       sbRole.style.color = 'var(--danger)';
       document.querySelectorAll('.super-admin-only').forEach(e => e.classList.remove('hidden'));
-    } else if (rolUp.includes('ANALISTA')) {
+    } else if (roleInfo.isAdmin) {
+      sbRole.style.color = 'var(--danger)';
+    } else if (roleInfo.isPureAnalyst) {
       sbRole.style.color = 'var(--warning)';
     } else {
       sbRole.style.color = '#94a3b8';
     }
 
-    if (rolUp.includes('ADMIN') || rolUp.includes('ANALISTA')) {
+    if (roleInfo.isAdmin || roleInfo.isPureAnalyst) {
       document.querySelectorAll('.admin-only').forEach(e => e.classList.remove('hidden'));
       cargarListaUsuarios();
     }
@@ -796,6 +821,7 @@ window.confirmarIngresoOriana = function() {
     if (!s) return;
     s.innerHTML = '<option value="" disabled selected>Seleccione...</option>';
 
+    const roleKey = cUser.roleInfo?.ruleKey || classifyOrianaRole(cUser.r).ruleKey;
     const rolUp = String(cUser.r || '').toUpperCase();
 
     Object.keys(gConfig).forEach(k => {
@@ -814,8 +840,8 @@ window.confirmarIngresoOriana = function() {
         return;
       }
       
-      // 3. Regla específica por Rol
-      const allowedModes = gRules[rolUp] || [];
+      // 3. Regla específica por Rol normalizado (fallback al string exacto si existe regla custom)
+      const allowedModes = gRules[roleKey] || gRules[rolUp] || [];
       if (allowedModes.includes('*') || allowedModes.includes(k)) {
         s.add(new Option(k, k));
       }

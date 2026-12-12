@@ -7,22 +7,28 @@ import { ModuleGovernanceModal } from '@/components/ModuleGovernanceModal';
 interface ModuleGovernanceButtonProps {
   isSuperAdmin: boolean;
   isFundadorDev: boolean;
+  canOpen?: boolean;
 }
 
-export function ModuleGovernanceButton({ isSuperAdmin, isFundadorDev }: ModuleGovernanceButtonProps) {
+export function ModuleGovernanceButton({
+  isSuperAdmin,
+  isFundadorDev,
+  canOpen,
+}: ModuleGovernanceButtonProps) {
   const [isOpen, setIsOpen] = useState(false);
 
-  if (!isSuperAdmin && !isFundadorDev) return null;
+  const allowed = isFundadorDev || (canOpen !== undefined ? canOpen : isSuperAdmin);
+  if (!allowed) return null;
 
   return (
     <>
       <button
         onClick={() => setIsOpen(true)}
         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-950/60 hover:bg-amber-900/80 border border-amber-800/60 text-amber-300 font-bold text-xs transition-all cursor-pointer shadow-sm hover:shadow-amber-950/40"
-        title="Gobernanza de Módulos (Activar / Modo Pruebas / Mantenimiento)"
+        title="Gobernanza Dev de Módulos y Modales por Rol"
       >
         <Sliders className="w-3.5 h-3.5 text-amber-400" />
-        <span className="hidden sm:inline">Módulos</span>
+        <span className="hidden sm:inline">Gobernanza Dev</span>
       </button>
 
       <ModuleGovernanceModal

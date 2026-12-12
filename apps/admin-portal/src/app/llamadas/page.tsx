@@ -2,7 +2,7 @@ import React from 'react';
 import { createSupabaseServerClient } from '@intranet/auth/server';
 import { redirect } from 'next/navigation';
 import { BrianaWorkspaceSwitcher } from '@/components/BrianaWorkspaceSwitcher';
-import { getUserRbacContext, checkModuleAccess } from '@/lib/rbac';
+import { getUserRbacContext, checkModuleAccessAsync } from '@/lib/rbac';
 import { ModuleBlockedScreen } from '@/components/ModuleBlockedScreen';
 
 export const metadata = {
@@ -28,7 +28,7 @@ export default async function LlamadasPortalPage() {
   }
 
   const rbac = await getUserRbacContext(supabase, user);
-  const access = checkModuleAccess('briana', rbac);
+  const access = await checkModuleAccessAsync('briana', rbac, supabase);
   if (!access.allowed && access.flag) {
     return (
       <ModuleBlockedScreen

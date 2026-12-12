@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { ArrowLeft, ExternalLink, LineChart } from 'lucide-react';
 import { createSupabaseServerClient } from '@intranet/auth/server';
 import { redirect } from 'next/navigation';
-import { getUserRbacContext, checkModuleAccess } from '@/lib/rbac';
+import { getUserRbacContext, checkModuleAccessAsync, canAccessModal } from '@/lib/rbac';
 import { ModuleBlockedScreen } from '@/components/ModuleBlockedScreen';
 import { ModuleManualButton } from '@/components/ModuleManualButton';
 
@@ -30,7 +30,7 @@ export default async function OrianaPortalPage() {
   }
 
   const rbac = await getUserRbacContext(supabase, user);
-  const access = checkModuleAccess('oriana', rbac);
+  const access = await checkModuleAccessAsync('oriana', rbac, supabase);
   if (!access.allowed && access.flag) {
     return (
       <ModuleBlockedScreen
@@ -40,6 +40,7 @@ export default async function OrianaPortalPage() {
       />
     );
   }
+  const canManualesModal = canAccessModal('manuales_modal', rbac, access.governance);
 
   const userEmail = user.email || 'Usuario';
 
@@ -68,7 +69,7 @@ export default async function OrianaPortalPage() {
         </div>
 
         <div className="flex items-center space-x-3 text-xs text-slate-400">
-          <ModuleManualButton initialModuleId="oriana" />
+          {canManualesModal && <ModuleManualButton initialModuleId="oriana" />}
           <a
             href="/oriana/index.html"
             target="_blank"

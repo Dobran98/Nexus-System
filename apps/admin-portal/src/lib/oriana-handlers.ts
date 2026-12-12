@@ -220,10 +220,19 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
       }
 
       const regs = pkg.registros;
-      const isAnalista = String(pkg.rol || '').toUpperCase().includes('ANALISTA');
+      const rolUp = String(pkg.rol || '').toUpperCase().trim();
+      const isOperatorRole = rolUp.includes('OPERADOR') || rolUp === '';
+      const isPrivilegedBypass =
+        !isOperatorRole &&
+        (rolUp.includes('ANALISTA') ||
+          rolUp.includes('ADMIN') ||
+          rolUp.includes('SUPER') ||
+          rolUp.includes('FUNDADOR') ||
+          rolUp.includes('COORDINADOR') ||
+          rolUp.includes('DEV'));
 
-      // Verificación de duplicados para operadores
-      if (!isAnalista) {
+      // Verificación de duplicados para operadores (incluye 'Analista - Operador')
+      if (!isPrivilegedBypass) {
         for (const d of regs) {
           const uOp = String(d.usuario || '').trim();
           const fRep = String(d.fechaReporte || '').trim();

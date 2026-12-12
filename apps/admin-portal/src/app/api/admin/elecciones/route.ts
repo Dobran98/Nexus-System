@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@intranet/auth/server';
-import { getUserRbacContext, checkModuleAccess } from '@/lib/rbac';
+import { getUserRbacContext, checkModuleAccessAsync } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
     }
 
     const rbac = await getUserRbacContext(supabase, user);
-    const access = checkModuleAccess('elecciones', rbac);
+    const access = await checkModuleAccessAsync('elecciones', rbac, supabase);
     if (!access.allowed) {
       return NextResponse.json({ error: 'Módulo Elecciones restringido o en mantenimiento.' }, { status: 403 });
     }
@@ -153,7 +153,7 @@ export async function POST(request: NextRequest) {
     }
 
     const rbac = await getUserRbacContext(supabase, user);
-    const access = checkModuleAccess('elecciones', rbac);
+    const access = await checkModuleAccessAsync('elecciones', rbac, supabase);
     if (!access.allowed) {
       return NextResponse.json({ error: 'Módulo Elecciones restringido o en mantenimiento.' }, { status: 403 });
     }

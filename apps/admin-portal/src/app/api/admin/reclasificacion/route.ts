@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@intranet/auth/server';
-import { getUserRbacContext, checkModuleAccess } from '@/lib/rbac';
+import { getUserRbacContext, checkModuleAccessAsync } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,7 +52,7 @@ export async function GET(request: NextRequest) {
     }
 
     const rbac = await getUserRbacContext(supabase, user);
-    const access = checkModuleAccess('reclasificacion', rbac);
+    const access = await checkModuleAccessAsync('reclasificacion', rbac, supabase);
     if (!access.allowed) {
       return NextResponse.json({ error: 'Módulo Reclasificación restringido o en mantenimiento.' }, { status: 403 });
     }
@@ -86,7 +86,6 @@ export async function GET(request: NextRequest) {
       let listosCorte = 0;
       let consolidados = 0;
       let revisionesPendientes = 0;
-
       const operatorMap: Record<string, { total: number; verificado: number; pendiente: number; consolidado: number; hoy: number }> = {};
 
       for (const r of allRows) {
@@ -233,9 +232,15 @@ export async function GET(request: NextRequest) {
       const { data: records, error: recError } = await (query as any);
       if (recError) throw recError;
 
+      // Si no tiene registros asignados y tiene privilegio de coordinación, mostrar pendientes abiertos
       let finalRecords = records || [];
       if (finalRecords.length === 0 && canViewAll) {
-        let fallbackQ = supabase.from('reclasificacion_registros').select('*').eq('consolidado', false).order('id', { ascending: true }).limit(60);
+        let fallbackQ = supabase
+          .from('reclasificacion_registros')
+          .select('*')
+          .eq('consolidado', false)
+          .order('id', { ascending: true })
+          .limit(60);
         if (loteIdParam) fallbackQ = fallbackQ.eq('lote_id', loteIdParam);
         const { data: allOpen } = await (fallbackQ as any);
         finalRecords = allOpen || [];
@@ -256,6 +261,7 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    // 3. Consulta general paginada con filtros
     // ── 3. REVISIONES PENDIENTES (QA COORDINADOR) ───────────────────────────
     if (action === 'revisiones') {
       if (!rbac.isSupervisorOrAbove) {
@@ -370,13 +376,16 @@ export async function GET(request: NextRequest) {
     const offset = (page - 1) * limit;
 
     let allQuery = supabase.from('reclasificacion_registros').select('*', { count: 'exact' });
-    if (loteIdParam) allQuery = allQuery.eq('lote_id', loteIdParam);
+    const filterLote = loteIdParam || searchParams.get('lote_id');
     const filterEstado = searchParams.get('estado');
     const filterRevision = searchParams.get('revision');
+
+    if (filterLote) allQuery = allQuery.eq('lote_id', filterLote);
     if (filterEstado) allQuery = allQuery.eq('estado_geo', filterEstado);
     if (filterRevision) allQuery = allQuery.eq('estado_revision', filterRevision);
 
     allQuery = allQuery.range(offset, offset + limit - 1).order('id', { ascending: true });
+
     const { data: listData, count: totalCount, error: listError } = await (allQuery as any);
     if (listError) throw listError;
 
@@ -385,6 +394,7 @@ export async function GET(request: NextRequest) {
       data: listData || [],
       pagination: { page, limit, total: totalCount || 0, pages: totalCount ? Math.ceil(totalCount / limit) : 1 },
     });
+
   } catch (err: any) {
     console.error('Reclasificacion GET error:', err);
     return NextResponse.json({ error: err.message || 'Error interno del servidor' }, { status: 500 });
@@ -401,7 +411,7 @@ export async function POST(request: NextRequest) {
     }
 
     const rbac = await getUserRbacContext(supabase, user);
-    const access = checkModuleAccess('reclasificacion', rbac);
+    const access = await checkModuleAccessAsync('reclasificacion', rbac, supabase);
     if (!access.allowed) {
       return NextResponse.json({ error: 'Módulo Reclasificación restringido o en mantenimiento.' }, { status: 403 });
     }
@@ -410,6 +420,7 @@ export async function POST(request: NextRequest) {
     const { action } = body;
     const callerEmail = user.email || 'operador';
 
+    // Repartir automáticamente registros de un lote entre una lista de operadores
     // ── A. DISTRIBUIR / RECARGAR BANDEJAS INTELIGENTE (HUB & SPOKE) ─────────
     if (action === 'distribuir') {
       if (!rbac.isSupervisorOrAbove) {
@@ -819,16 +830,25 @@ export async function POST(request: NextRequest) {
       if (!lote_id || !operators || !Array.isArray(operators) || operators.length === 0) {
         return NextResponse.json({ error: 'lote_id y lista de operators son requeridos' }, { status: 400 });
       }
+
       const { data, error } = await (supabase.rpc as any)('nexus_repartir_reclasificacion', {
         p_lote_id: lote_id,
         p_operators: operators,
       });
-      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+      if (error) {
+        console.error('Error invoking nexus_repartir_reclasificacion:', error);
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+
       return NextResponse.json({ success: true, result: data });
     }
 
+    // Auto-asignarse un bloque de casos pendientes para trabajar
     if (action === 'self_assign') {
       const { lote_id, count = 15 } = body;
+      const targetUser = user.email || 'operador';
+
       const { data: unassigned, error: findError } = await (supabase
         .from('reclasificacion_registros')
         .select('id, correlativo')
@@ -836,6 +856,7 @@ export async function POST(request: NextRequest) {
         .eq('consolidado', false)
         .is('asignado_a_usuario', null)
         .limit(count) as any);
+
       if (findError) throw findError;
       if (!unassigned || unassigned.length === 0) {
         return NextResponse.json({ success: false, message: 'No hay más casos disponibles en este lote' });
@@ -844,14 +865,19 @@ export async function POST(request: NextRequest) {
       const ids = unassigned.map((r: any) => r.id);
       const { error: updateError } = await ((supabase.from('reclasificacion_registros') as any)
         .update({
-          asignado_a_usuario: callerEmail,
+          asignado_a_usuario: targetUser,
           asignado_en: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         })
         .in('id', ids));
+
       if (updateError) throw updateError;
 
-      return NextResponse.json({ success: true, assigned_count: ids.length, user: callerEmail });
+      return NextResponse.json({
+        success: true,
+        assigned_count: ids.length,
+        user: targetUser,
+      });
     }
 
     return NextResponse.json({ error: 'Acción no soportada' }, { status: 400 });
@@ -865,10 +891,12 @@ export async function PATCH(request: NextRequest) {
   try {
     const supabase = await createSupabaseServerClient();
     const { data: { user }, error: authError } = await supabase.auth.getUser();
-    if (authError || !user) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
+    if (authError || !user) {
+      return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
+    }
 
     const rbac = await getUserRbacContext(supabase, user);
-    const access = checkModuleAccess('reclasificacion', rbac);
+    const access = await checkModuleAccessAsync('reclasificacion', rbac, supabase);
     if (!access.allowed) {
       return NextResponse.json({ error: 'Módulo Reclasificación restringido o en mantenimiento.' }, { status: 403 });
     }
@@ -887,7 +915,9 @@ export async function PATCH(request: NextRequest) {
       estado_revision = 'verificado',
     } = body;
 
-    if (!id) return NextResponse.json({ error: 'ID de registro es requerido' }, { status: 400 });
+    if (!id) {
+      return NextResponse.json({ error: 'ID de registro es requerido' }, { status: 400 });
+    }
 
     const userEmail = user.email || 'operador';
     const updateData: any = {
@@ -910,9 +940,13 @@ export async function PATCH(request: NextRequest) {
       .eq('id', id)
       .select());
 
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) {
+      console.error('Error updating reclasificacion record:', error);
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
 
-    if (data && data.length > 0) {
+    // Actualizar contador del lote
+    if (data && data.length > 0 && data[0].lote_id) {
       const saved = data[0];
       const loteId = saved.lote_id;
       const { count } = await (supabase
@@ -931,8 +965,8 @@ export async function PATCH(request: NextRequest) {
         nuevo_status === 'Reintento'
           ? 'reintento'
           : nuevo_status === 'Incidencia'
-          ? 'incidencia'
-          : 'analizado';
+            ? 'incidencia'
+            : 'analizado';
 
       await (supabase.from('reclasificacion_eventos') as any).insert({
         lote_id: loteId,
@@ -947,7 +981,10 @@ export async function PATCH(request: NextRequest) {
       });
     }
 
-    return NextResponse.json({ success: true, record: data && data.length > 0 ? data[0] : null });
+    return NextResponse.json({
+      success: true,
+      record: data && data.length > 0 ? data[0] : null,
+    });
   } catch (err: any) {
     console.error('Reclasificacion PATCH error:', err);
     return NextResponse.json({ error: err.message || 'Error interno del servidor' }, { status: 500 });

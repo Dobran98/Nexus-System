@@ -27,6 +27,12 @@ interface WorkstationQuickActionsProps {
   brianaTasksCount: number;
   reclasifTasksCount: number;
   isBrando: boolean;
+  allowedModules?: {
+    asys?: boolean;
+    briana?: boolean;
+    oriana?: boolean;
+    reclasificacion?: boolean;
+  };
 }
 
 export function WorkstationQuickActions({
@@ -39,6 +45,7 @@ export function WorkstationQuickActions({
   brianaTasksCount,
   reclasifTasksCount,
   isBrando,
+  allowedModules = { asys: true, briana: true, oriana: true, reclasificacion: true },
 }: WorkstationQuickActionsProps) {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -104,6 +111,7 @@ export function WorkstationQuickActions({
             {/* Pasos de Trabajo */}
             <div className="space-y-3">
               {/* PASO 1: ASYS */}
+              {allowedModules.asys !== false && (
               <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 flex items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
                   <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
@@ -115,7 +123,7 @@ export function WorkstationQuickActions({
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-white">1. Asistencia en Asys</span>
+                      <span className="text-xs font-bold text-white">Asistencia en Asys</span>
                       <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                         attendanceState?.isDentro
                           ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800 font-bold'
@@ -154,8 +162,10 @@ export function WorkstationQuickActions({
                   {attendanceState?.isDentro ? 'Marcar Salida' : (attendanceState?.hasSalida ? 'Ver Registro' : 'Ponchar Ahora')}
                 </Link>
               </div>
+              )}
 
               {/* PASO 2: BRIANA */}
+              {allowedModules.briana === true && (
               <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 flex items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
                   <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
@@ -165,7 +175,7 @@ export function WorkstationQuickActions({
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-white">2. Telefonía Briana</span>
+                      <span className="text-xs font-bold text-white">Telefonía Briana</span>
                       {brianaTasksCount > 0 && (
                         <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-sky-950 text-sky-300 border border-sky-800 font-bold animate-pulse">
                           🔥 {brianaTasksCount} llamadas
@@ -189,8 +199,10 @@ export function WorkstationQuickActions({
                   <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
               </div>
+              )}
 
               {/* PASO 3: RECLASIFICACIÓN */}
+              {allowedModules.reclasificacion === true && (
               <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 flex items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
                   <div className="h-8 w-8 rounded-xl bg-amber-950 text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
@@ -198,7 +210,7 @@ export function WorkstationQuickActions({
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-white">3. Reclasificación & Triage</span>
+                      <span className="text-xs font-bold text-white">Reclasificación & Triage</span>
                       {reclasifTasksCount > 0 && (
                         <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-800 font-bold">
                           📋 {reclasifTasksCount} casos
@@ -212,20 +224,18 @@ export function WorkstationQuickActions({
                 </div>
 
                 <Link
-                  href={isBrando ? '/reclasificacion' : '#'}
+                  href="/reclasificacion"
                   onClick={() => setIsOpen(false)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-1.5 ${
-                    isBrando
-                      ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-black shadow-md shadow-amber-950/40'
-                      : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                  }`}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black shadow-md shadow-amber-950/40"
                 >
-                  <span>{isBrando ? 'Abrir Triage' : 'En cola'}</span>
-                  {isBrando && <ArrowRight className="w-3.5 h-3.5" />}
+                  <span>Abrir Triage</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
               </div>
+              )}
 
               {/* PASO 4: ORIANA */}
+              {allowedModules.oriana !== false && (
               <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 flex items-center justify-between gap-4">
                 <div className="flex items-start gap-3">
                   <div className="h-8 w-8 rounded-xl bg-purple-950 text-purple-400 flex items-center justify-center shrink-0 mt-0.5">
@@ -233,7 +243,7 @@ export function WorkstationQuickActions({
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-white">4. Oriana Analítica</span>
+                      <span className="text-xs font-bold text-white">Oriana Analítica</span>
                     </div>
                     <p className="text-[11px] text-slate-400 mt-0.5">
                       Carga de reportes, métricas y balance de gestión de tu sala.
@@ -250,6 +260,7 @@ export function WorkstationQuickActions({
                   <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
               </div>
+              )}
             </div>
 
             {/* Footer */}

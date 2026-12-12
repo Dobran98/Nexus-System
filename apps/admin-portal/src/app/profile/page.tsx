@@ -5,6 +5,8 @@ import { ProfileRestrictionPanel } from '@/components/ProfileRestrictionPanel';
 import { NotificationCenter } from '@/components/NotificationCenter';
 import { createSupabaseServerClient } from '@intranet/auth/server';
 import { redirect } from 'next/navigation';
+import { getUserRbacContext, checkModuleAccessAsync, canAccessModal } from '@/lib/rbac';
+import { ModuleBlockedScreen } from '@/components/ModuleBlockedScreen';
 
 export const metadata = {
   title: 'Perfil y Gobernanza de Acceso — Nexus Admin Portal',
@@ -25,6 +27,19 @@ export default async function ProfilePage() {
   }
 
   if (!user) redirect('/login?redirectTo=/profile');
+
+  const rbac = await getUserRbacContext(supabase, user);
+  const access = await checkModuleAccessAsync('profile', rbac, supabase);
+  if (!access.allowed && access.flag) {
+    return (
+      <ModuleBlockedScreen
+        moduleName={access.flag.name}
+        status={access.flag.status}
+        message={access.flag.maintenance_message}
+      />
+    );
+  }
+  const canNotifModal = canAccessModal('notificaciones_modal', rbac, access.governance);
 
   // Consulta resiliente con maybeSingle
   let { data: profile } = await (supabase
@@ -88,7 +103,7 @@ export default async function ProfilePage() {
               <QrCode className="w-3.5 h-3.5 text-emerald-400" />
               <span>Módulo Asys</span>
             </Link>
-            <NotificationCenter />
+            {canNotifModal && <NotificationCenter />}
             <span className="hidden sm:inline-block font-mono text-[11px] text-slate-500">
               {user.email}
             </span>

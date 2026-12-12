@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { ArrowLeft, ExternalLink, QrCode, UserCheck } from 'lucide-react';
 import { createSupabaseServerClient } from '@intranet/auth/server';
 import { redirect } from 'next/navigation';
-import { getUserRbacContext, checkModuleAccess } from '@/lib/rbac';
+import { getUserRbacContext, checkModuleAccessAsync, canAccessModal } from '@/lib/rbac';
 import { ModuleBlockedScreen } from '@/components/ModuleBlockedScreen';
 import { ModuleManualButton } from '@/components/ModuleManualButton';
 
@@ -30,7 +30,7 @@ export default async function AsistenciaPortalPage() {
   }
 
   const rbac = await getUserRbacContext(supabase, user);
-  const access = checkModuleAccess('asys', rbac);
+  const access = await checkModuleAccessAsync('asys', rbac, supabase);
   if (!access.allowed && access.flag) {
     return (
       <ModuleBlockedScreen
@@ -40,6 +40,8 @@ export default async function AsistenciaPortalPage() {
       />
     );
   }
+  const canManualesModal = canAccessModal('manuales_modal', rbac, access.governance);
+  const canProfileMod = (await checkModuleAccessAsync('profile', rbac, supabase)).allowed;
 
   const userEmail = user.email || 'Usuario';
 
@@ -68,14 +70,16 @@ export default async function AsistenciaPortalPage() {
         </div>
 
         <div className="flex items-center space-x-3 text-xs text-slate-400">
-          <ModuleManualButton initialModuleId="asys" />
-          <Link
-            href="/profile"
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold text-teal-300 bg-teal-950/80 border border-teal-800/80 hover:bg-teal-900/60 transition-all shadow-sm"
-          >
-            <UserCheck className="w-3.5 h-3.5" />
-            <span>Mi Perfil & Cooldown (7d)</span>
-          </Link>
+          {canManualesModal && <ModuleManualButton initialModuleId="asys" />}
+          {canProfileMod && (
+            <Link
+              href="/profile"
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold text-teal-300 bg-teal-950/80 border border-teal-800/80 hover:bg-teal-900/60 transition-all shadow-sm"
+            >
+              <UserCheck className="w-3.5 h-3.5" />
+              <span>Mi Perfil & Cooldown (7d)</span>
+            </Link>
+          )}
           <a
             href="/asys/index.html"
             target="_blank"

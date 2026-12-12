@@ -51,6 +51,7 @@ function mapUsuarioToAsysUser(u: any) {
   return {
     userId: uid,
     id: uid,
+    idUser: u.id_user || '',
     usuario: u.usuario || '',
     name: u.nombre || u.nombre_apellido || u.usuario || 'Sin nombre',
     email: u.email || '',
@@ -129,14 +130,42 @@ async function fetchUsersList(db: any, isSuperAdminCaller: boolean) {
   return filtered.map(mapUsuarioToAsysUser);
 }
 
+async function resolveUserIdentifiers(db: any, rawUid: string): Promise<string[]> {
+  const clean = String(rawUid || '').trim();
+  if (!clean) return [];
+  const ids = new Set<string>([clean]);
+  try {
+    const safe = clean.replace(/["\\]/g, '');
+    const { data: rows } = await db
+      .from('usuarios')
+      .select('user_id, id_user, usuario, email')
+      .or(`user_id.eq."${safe}",id_user.eq."${safe}",usuario.eq."${safe}",email.eq."${safe}"`)
+      .limit(5);
+    (rows || []).forEach((r: any) => {
+      if (r.user_id) ids.add(String(r.user_id).trim());
+      if (r.id_user) ids.add(String(r.id_user).trim());
+      if (r.usuario) ids.add(String(r.usuario).trim());
+      if (r.email) ids.add(String(r.email).trim());
+    });
+  } catch {
+    // Mantener al menos el identificador original
+  }
+  return Array.from(ids).filter(Boolean);
+}
+
 async function fetchAttendanceList(db: any, userIdOrAdmin = 'admin', startDateStr?: string, endDateStr?: string) {
   let query = db
     .from('asistencias')
     .select('timestamp, id_usuario, nombre_completo, turno, institucion, tipo, latitud, longitud, estado, distancia, created_at')
     .order('timestamp', { ascending: false });
 
-  if (userIdOrAdmin && userIdOrAdmin.toLowerCase() !== 'admin') {
-    query = query.eq('id_usuario', userIdOrAdmin);
+  if (userIdOrAdmin && !['admin', 'all', 'todos'].includes(userIdOrAdmin.toLowerCase())) {
+    const aliases = await resolveUserIdentifiers(db, userIdOrAdmin);
+    if (aliases.length > 1) {
+      query = query.in('id_usuario', aliases);
+    } else {
+      query = query.eq('id_usuario', userIdOrAdmin);
+    }
   }
   if (startDateStr && endDateStr) {
     query = query.gte('timestamp', `${startDateStr}T00:00:00Z`).lte('timestamp', `${endDateStr}T23:59:59Z`);
@@ -245,7 +274,12 @@ async function computeAbsentees(db: any, users: any[]) {
   const checkedIds = new Set((entries || []).map((e: any) => String(e.id_usuario)));
   return users
     .filter((u) => u.estado === 'Activo' && !String(u.role).toLowerCase().includes('superadmin'))
-    .filter((u) => !checkedIds.has(String(u.userId)) && !checkedIds.has(String(u.usuario)))
+    .filter(
+      (u) =>
+        !checkedIds.has(String(u.userId)) &&
+        !checkedIds.has(String(u.usuario)) &&
+        !(u.idUser && checkedIds.has(String(u.idUser)))
+    )
     .map((u) => ({
       userId: u.userId,
       name: u.name,
@@ -573,20 +607,50 @@ export async function handleAsysAction(
 
     case 'getUserDashboardData': {
       const uid = String(args[0] || sessionContext.user?.id || '').trim();
-      const [attendance, permRes, dutiesRes, subRes, warnRes, accessRulesRes] = await Promise.all([
+      const aliases = await resolveUserIdentifiers(db, uid);
+      const effectiveIds = aliases.length > 0 ? aliases : [uid].filter(Boolean);
+      const safeAliases = effectiveIds.map((id) => id.replace(/["\\]/g, ''));
+      const subOrFilter = safeAliases.flatMap((id) => [`titular_id.eq."${id}"`, `suplente_id.eq."${id}"`]).join(',');
+      const crossOrFilter = safeAliases.flatMap((id) => [`usuario_1_id.eq."${id}"`, `usuario_2_id.eq."${id}"`]).join(',');
+
+      const [attendance, permRes, dutiesRes, subRes, warnRes, accessRulesRes, areasRes, crossRes] = await Promise.all([
         fetchAttendanceList(db, uid),
-        db.from('permisos').select('*').eq('user_id', uid).order('created_at', { ascending: false }),
+        effectiveIds.length > 1
+          ? db.from('permisos').select('*').in('user_id', effectiveIds).order('created_at', { ascending: false })
+          : db.from('permisos').select('*').eq('user_id', uid).order('created_at', { ascending: false }),
         db.from('guardias').select('*').order('fecha', { ascending: false }).limit(50),
-        db.from('suplencias').select('*').or(`titular_id.eq.${uid},suplente_id.eq.${uid}`).order('created_at', { ascending: false }),
-        db.from('amonestaciones').select('*').eq('usuario_target_id', uid).order('created_at', { ascending: false }),
+        subOrFilter
+          ? db.from('suplencias').select('*').or(subOrFilter).order('created_at', { ascending: false })
+          : Promise.resolve({ data: [] }),
+        effectiveIds.length > 1
+          ? db.from('amonestaciones').select('*').in('usuario_target_id', effectiveIds).order('created_at', { ascending: false })
+          : db.from('amonestaciones').select('*').eq('usuario_target_id', uid).order('created_at', { ascending: false }),
         db.from('permisos_roles').select('*'),
+        db.from('areas_trabajo').select('*').order('nombre_area', { ascending: true }),
+        crossOrFilter
+          ? db.from('cross_turnos').select('*').or(crossOrFilter).order('created_at', { ascending: false })
+          : Promise.resolve({ data: [] }),
       ]);
       const last = attendance[0];
+      const mappedSubs = (subRes.data || []).map(mapSubstitutionRow);
+      const aliasSet = new Set(effectiveIds);
       return {
         attendance,
         permissions: (permRes.data || []).map(mapPermissionRow),
         duties: (dutiesRes.data || []).map(mapDutyRow),
-        substitutions: (subRes.data || []).map(mapSubstitutionRow),
+        substitutions: mappedSubs,
+        substitutionInfo: {
+          pendingApproval: mappedSubs.filter((s: any) => s.estado === 'Pendiente' && aliasSet.has(String(s.suplenteId))),
+          activeOrPast: mappedSubs.filter((s: any) => s.estado !== 'Pendiente'),
+        },
+        crossTurnos: (crossRes?.data || []).map(mapCrossRow),
+        areasConfig: (areasRes?.data || []).map((a: any) => ({
+          areaId: a.id_area,
+          nombreArea: a.nombre_area,
+          creadoPor: 'Sistema',
+        })),
+        schedulesHistory: [],
+        marketRequests: [],
         warnings: (warnRes.data || []).map((w: any) => ({
           amonestacionId: w.amonestacion_id || String(w.id),
           fecha: formatDateYmd(w.created_at),
@@ -699,12 +763,17 @@ export async function handleAsysAction(
       const uid = String(args[0] || body?.userId || '').trim();
       if (!uid) return { type: null, lastType: null, canClockIn: true, canClockOut: false };
 
-      const { data: rows } = await db
+      const aliases = await resolveUserIdentifiers(db, uid);
+      let stateQuery = db
         .from('asistencias')
         .select('*')
-        .eq('id_usuario', uid)
         .order('timestamp', { ascending: false })
         .limit(1);
+      stateQuery = aliases.length > 1
+        ? stateQuery.in('id_usuario', aliases)
+        : stateQuery.eq('id_usuario', uid);
+
+      const { data: rows } = await stateQuery;
 
       if (!rows || rows.length === 0) {
         return { type: null, lastType: null, canClockIn: true, canClockOut: false, lastTime: null };
@@ -747,10 +816,23 @@ export async function handleAsysAction(
     // ── 7. PERMISOS LABORALES ───────────────────────────────────────────────
     case 'getPermissionRequests':
     case 'getPermissionRequestsForCoordinator': {
-      const isUser = Boolean(args[0]);
+      const rawScope = args[0];
+      const scopeStr = String(rawScope ?? '').trim().toLowerCase();
       const userId = args[1] ? String(args[1]).trim() : '';
+      const isSpecificUser =
+        Boolean(rawScope) &&
+        scopeStr !== 'all' &&
+        scopeStr !== 'todos' &&
+        scopeStr !== 'false' &&
+        userId !== '' &&
+        userId.toLowerCase() !== 'todos' &&
+        userId.toLowerCase() !== 'all';
+
       let query = db.from('permisos').select('*').order('created_at', { ascending: false });
-      if (isUser && userId) query = query.eq('user_id', userId);
+      if (isSpecificUser) {
+        const aliases = await resolveUserIdentifiers(db, userId);
+        query = aliases.length > 1 ? query.in('user_id', aliases) : query.eq('user_id', userId);
+      }
       const { data } = await query;
       return (data || []).map(mapPermissionRow);
     }
