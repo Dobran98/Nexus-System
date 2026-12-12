@@ -38,7 +38,7 @@ export default async function IngestPage() {
       />
     );
   }
-  if (!rbac.isSuperAdmin && !rbac.isFundadorDev) {
+  if (!access.allowed) {
     redirect('/unauthorized');
   }
 

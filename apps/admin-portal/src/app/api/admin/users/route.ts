@@ -1,40 +1,40 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@intranet/auth/server';
-import { getServiceSupabase, isFounderEmail } from '@/lib/rbac';
+import {
+  checkModuleAccessAsync,
+  getServiceSupabase,
+  getUserRbacContext,
+  isFounderEmail,
+} from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
-// Helper para verificar si el usuario tiene privilegios de gestión
+// Mapea claves de rol Nexus (español) al CHECK constraint de public.roles
+function mapRoleToDbRoleName(roleName: string): string {
+  const key = String(roleName || '').toLowerCase().trim();
+  if (key === 'analista_operador' || key === 'operator') return 'multi_operator';
+  if (key === 'admin' || key === 'coordinador_general') return 'module_admin';
+  if (key === 'coordinador' || key === 'coordinator') return 'supervisor';
+  return key || 'multi_operator';
+}
+
+// Helper unificado con RBAC + Gobernanza Dev
 async function verifyAdminAuthorization(supabase: any, user: any) {
-  const email = user.email || '';
-
-  // 1. Roles en user_roles
-  const { data: rolesData } = await (supabase
-    .from('user_roles') as any)
-    .select('roles!inner(name)')
-    .eq('user_id', user.id);
-
-  const roleNames: string[] = (rolesData ?? []).map((r: any) => r.roles?.name as string).filter(Boolean);
-  const isSuperAdmin = roleNames.includes('superadmin') || roleNames.includes('fundador_dev') || isFounderEmail(email);
-  const isModuleAdmin = roleNames.includes('module_admin') || roleNames.includes('admin');
-
-  // 2. Traer sub-rol de usuarios legacy para distinguir coordinadores
-  const { data: legacyMatches } = await (supabase
-    .from('usuarios') as any)
-    .select('sub_rol, rol')
-    .or(`email.eq.${email},usuario.ilike.%${email.split('@')[0]}%`);
-
-  const subRol = legacyMatches?.[0]?.sub_rol || '';
-  const rol = legacyMatches?.[0]?.rol || '';
-  const isCoordinadorGeneral = subRol.toLowerCase().includes('coordinador general') || 
-                               rol.toLowerCase() === 'superadmin' || 
-                               rol.toLowerCase() === 'admin';
+  const rbac = await getUserRbacContext(supabase, user);
+  const access = await checkModuleAccessAsync('users', rbac, supabase);
+  const isSuperAdmin = rbac.isSuperAdmin || rbac.isFundadorDev;
+  const isModuleAdmin =
+    rbac.normalizedRoles.includes('admin') ||
+    rbac.normalizedRoles.includes('coordinador_general') ||
+    rbac.roleNames.includes('module_admin');
 
   return {
-    authorized: isSuperAdmin || isModuleAdmin || isCoordinadorGeneral,
+    authorized: isSuperAdmin || isModuleAdmin || access.allowed,
     isSuperAdmin,
     isModuleAdmin,
-    roleNames
+    isSupervisorOrAbove: rbac.isSupervisorOrAbove,
+    roleNames: rbac.roleNames,
+    rbac,
   };
 }
 
@@ -48,12 +48,33 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
     }
 
+    const { searchParams } = new URL(req.url);
+    const mode = searchParams.get('mode') || '';
+
     const authStatus = await verifyAdminAuthorization(supabase, authData.user);
     if (!authStatus.authorized) {
+      // Permitir directorio ligero de destinatarios para Supervisor/Coordinador (Emitir Aviso)
+      if (mode === 'directory' && authStatus.isSupervisorOrAbove) {
+        const db = getServiceSupabase(supabase);
+        const { data: dirRows } = await (db.from('usuarios') as any)
+          .select('user_id, email, nombre_apellido, rol, sub_rol, estado')
+          .order('nombre_apellido', { ascending: true });
+        const visibleDir = (dirRows || [])
+          .filter((u: any) => String(u.estado || 'Activo').toLowerCase() !== 'inactivo')
+          .filter((u: any) => !isFounderEmail(u.email) && !String(u.rol || '').toLowerCase().includes('superadmin'))
+          .map((u: any) => ({
+            user_id: u.user_id || u.email,
+            email: u.email || '',
+            full_name: u.nombre_apellido || u.email || 'Usuario',
+            role_name: u.rol || 'Operador',
+            sub_rol: u.sub_rol || '',
+          }))
+          .filter((u: any) => u.email);
+        return NextResponse.json({ success: true, users: visibleDir });
+      }
       return NextResponse.json({ error: 'Acceso restringido: Se requieren privilegios de Administrador o Coordinador General' }, { status: 403 });
     }
 
-    const { searchParams } = new URL(req.url);
     const search = searchParams.get('search') || '';
     const role = searchParams.get('role') || '';
     const status = searchParams.get('status') || '';
@@ -202,13 +223,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Solo un Superadministrador puede crear o asignar nuevas credenciales de SuperAdmin.' }, { status: 403 });
     }
 
+    const dbRoleName = mapRoleToDbRoleName(roleName);
+    const resolvedSubRol =
+      subRol.trim() ||
+      (roleName === 'coordinador_general'
+        ? 'Coordinador General'
+        : roleName === 'coordinador'
+          ? 'Coordinador de Área'
+          : roleName === 'supervisor'
+            ? 'Supervisor de Sala'
+            : 'Analista - Operador');
+
     const { data: result, error: rpcError } = await (supabase.rpc as any)('nexus_admin_create_user', {
       p_email: cleanEmail,
       p_password: password,
       p_full_name: fullName.trim(),
       p_document_id: documentId.trim(),
-      p_role_name: roleName,
-      p_sub_rol: subRol.trim(),
+      p_role_name: dbRoleName,
+      p_sub_rol: resolvedSubRol,
       p_turno: turno,
       p_phone: phoneNumber.trim(),
       p_address: address.trim(),
@@ -310,13 +342,22 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Identificador de usuario (userId) requerido' }, { status: 400 });
     }
 
-    const serviceSb = getServiceSupabase();
+    const serviceSb = getServiceSupabase(supabase);
     let targetAuthEmail = '';
     try {
       const { data: targetAuthData } = await serviceSb.auth.admin.getUserById(userId);
       targetAuthEmail = String(targetAuthData?.user?.email || '').toLowerCase();
     } catch {
       targetAuthEmail = '';
+    }
+    if (!targetAuthEmail) {
+      try {
+        const { data: legTarget } = await (serviceSb.from('usuarios') as any)
+          .select('email')
+          .eq('user_id', userId)
+          .limit(1);
+        targetAuthEmail = String(legTarget?.[0]?.email || '').toLowerCase();
+      } catch {}
     }
 
     // Blindaje Stealth para PATCH:
@@ -345,11 +386,12 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    const dbRoleName = roleName ? mapRoleToDbRoleName(roleName) : '';
     const { data: result, error: rpcError } = await (supabase.rpc as any)('nexus_admin_update_user', {
       p_user_id: userId,
       p_full_name: fullName ? fullName.trim() : null,
       p_document_id: documentId ? documentId.trim() : null,
-      p_role_name: roleName || '',
+      p_role_name: dbRoleName,
       p_sub_rol: subRol ? subRol.trim() : '',
       p_turno: turno || 'Mañana',
       p_phone: phoneNumber ? phoneNumber.trim() : '',

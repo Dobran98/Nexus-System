@@ -88,7 +88,8 @@ export async function POST(request: NextRequest) {
     const dryRun = body.dryRun === true;
 
     // Ejecutar función de ciclo de vida
-    const { data, error } = await (supabase.rpc as any)('archive_and_purge_lifecycle', {
+    const execDb = isCronAuthorized ? getServiceSupabase(supabase) : supabase;
+    const { data, error } = await (execDb.rpc as any)('archive_and_purge_lifecycle', {
       p_retention_days: retentionDays,
       p_dry_run: dryRun,
     });

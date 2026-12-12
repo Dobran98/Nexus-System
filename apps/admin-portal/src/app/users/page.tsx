@@ -121,8 +121,8 @@ export default function UsersManagementPage() {
     documentId: '',
     email: '',
     password: '',
-    roleName: 'multi_operator',
-    subRol: 'Operador/a',
+    roleName: 'analista_operador',
+    subRol: 'Analista - Operador',
     turno: 'Mañana',
     phoneNumber: '',
     address: '',
@@ -229,6 +229,8 @@ export default function UsersManagementPage() {
           message: `Scoring Dinámico recalculado con éxito: ${data.result?.scores_calculated || 0} agentes evaluados.`
         });
         fetchScoring(scoringDate);
+      } else {
+        setFeedback({ type: 'error', message: data.error || 'No tienes permiso para recalcular el scoring.' });
       }
     } catch (e: any) {
       setFeedback({ type: 'error', message: e.message || 'Error al recalcular scoring' });
@@ -271,6 +273,11 @@ export default function UsersManagementPage() {
             : 'Mantenimiento nocturno y purga de logs ejecutada satisfactoriamente.'
         });
         fetchStorageStats();
+      } else {
+        setFeedback({
+          type: 'error',
+          message: data.error || 'No tienes permiso para ejecutar purgas de ciclo de vida (exclusivo Superadmin / Fundador Dev).',
+        });
       }
     } catch (e: any) {
       setFeedback({ type: 'error', message: e.message || 'Error ejecutando ciclo de vida' });
@@ -638,16 +645,18 @@ export default function UsersManagementPage() {
               <span>Scoring & FIT</span>
             </button>
 
-            <button
-              onClick={() => {
-                setIsLifecycleOpen(true);
-                fetchStorageStats();
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-950/40 hover:bg-purple-900/60 border border-purple-800/60 text-purple-300 font-bold text-xs transition-all cursor-pointer"
-            >
-              <Database className="w-4 h-4 text-purple-400" />
-              <span>Purga 500MB</span>
-            </button>
+            {isCurrentUserSuperAdmin && (
+              <button
+                onClick={() => {
+                  setIsLifecycleOpen(true);
+                  fetchStorageStats();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-950/40 hover:bg-purple-900/60 border border-purple-800/60 text-purple-300 font-bold text-xs transition-all cursor-pointer"
+              >
+                <Database className="w-4 h-4 text-purple-400" />
+                <span>Purga 500MB</span>
+              </button>
+            )}
 
             {allowedModals.emitir_aviso_modal && (
               <button

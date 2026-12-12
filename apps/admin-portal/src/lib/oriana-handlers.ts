@@ -753,6 +753,45 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
       return { success: true, base64, filename };
     }
 
+    case 'generarReporteWord': {
+      const f1 = args[0] || body?.f1 || '';
+      const f2 = args[1] || body?.f2 || '';
+      const modo = args[2] || body?.modo || '';
+      let query = supabaseOriana.from('registros').select('*').order('fecha_reporte', { ascending: false }).limit(500);
+      if (f1) query = query.gte('fecha_reporte', f1);
+      if (f2) query = query.lte('fecha_reporte', f2);
+      if (modo && modo !== 'TODOS') query = query.eq('modo_trabajo', modo);
+      const { data, error } = await query;
+      if (error) return { success: false, message: error.message };
+      const rowsHtml = (data || [])
+        .map(
+          (r: any) =>
+            `<tr><td>${r.fecha_reporte || ''}</td><td>${r.usuario_operador || ''}</td><td>${r.modo_trabajo || ''}</td><td>${r.campana || ''}</td><td>${r.llamadas_efectivas || 0}</td><td>${r.llamadas_totales || 0}</td></tr>`
+        )
+        .join('');
+      const docHtml = `<html><head><meta charset="utf-8"><title>Reporte Oriana</title></head><body><h2>Reporte de Gestión Oriana (${f1 || 'Inicio'} - ${f2 || 'Hoy'})</h2><table border="1" cellspacing="0" cellpadding="4"><thead><tr><th>Fecha</th><th>Usuario</th><th>Modo</th><th>Campaña</th><th>Efectivas</th><th>Totales</th></tr></thead><tbody>${rowsHtml}</tbody></table></body></html>`;
+      return {
+        success: true,
+        base64: Buffer.from(docHtml, 'utf-8').toString('base64'),
+        filename: `Reporte_Oriana_${f1 || 'inicio'}_${f2 || 'fin'}.doc`,
+      };
+    }
+
+    case 'actualizarHojasPorModo':
+    case 'actualizarArchivosIndicadores': {
+      return {
+        success: true,
+        message: 'Sincronización consolidada directamente en Supabase (sin hojas externas pendientes).',
+      };
+    }
+
+    case 'instalarTriggersReportes': {
+      return {
+        success: true,
+        message: 'Los cortes y reportes automáticos ya operan de forma nativa en Nexus / Supabase.',
+      };
+    }
+
     default:
       return { success: false, message: `Acción '${action}' no reconocida en Oriana API.` };
   }

@@ -6,33 +6,39 @@ const DEFAULT_SUPABASE_URL = 'https://pzkqjdkphcwmblbyorbr.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB6a3FqZGtwaGN3bWJsYnlvcmJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5NzE1NjEsImV4cCI6MjEwOTU0NzU2MX0.g2PTG7bzasuMj5Z_UoOrBmEDkLgUTTfT-pMtcs_EgoE';
 
-// Rutas y prefijos que no requieren autenticación estricta previa
-const PUBLIC_PATHS = [
+// Rutas estrictamente estáticas o de login que no requieren refresco de cookie
+const SKIP_AUTH_PATHS = [
   '/login',
   '/_next',
   '/favicon.ico',
   '/api/auth',
   '/en-construccion',
+  '/asys',
+  '/briana',
+];
+
+// Rutas con autenticación propia/mixta (APK o SSO embebido): refrescamos sesión si existe, sin forzar 401/redirect
+const SOFT_AUTH_PATHS = [
   '/oriana',
   '/api/oriana',
   '/asistencia',
   '/api/asys',
-  '/asys',
   '/llamadas',
   '/api/briana',
-  '/briana',
 ];
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // 1. Excluir rutas públicas o estáticas directas
+  // 1. Excluir rutas puramente estáticas o de login
   if (
-    PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/')) ||
+    SKIP_AUTH_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/')) ||
     pathname.includes('.')
   ) {
     return NextResponse.next();
   }
+
+  const isSoftAuthPath = SOFT_AUTH_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/'));
 
   // 2. Preparar respuesta con reenvío de headers
   let response = NextResponse.next({ request: { headers: request.headers } });
@@ -61,6 +67,11 @@ export async function middleware(request: NextRequest) {
 
     const { data: { user } } = await supabase.auth.getUser();
 
+    // Para rutas mixtas (ASYS/Briana/Oriana), refrescar cookie y dejar pasar sin bloquear APK/SSO
+    if (isSoftAuthPath) {
+      return response;
+    }
+
     // 3. Manejo de rutas protegidas sin sesión
     if (!user) {
       // Si es una llamada API, responder con 401 JSON (nunca redirigir con HTML)
@@ -79,6 +90,9 @@ export async function middleware(request: NextRequest) {
 
     return response;
   } catch (err) {
+    if (isSoftAuthPath) {
+      return response;
+    }
     // Si falla el servidor de auth, responder con seguridad según el tipo de petición
     if (pathname.startsWith('/api/')) {
       return NextResponse.json(

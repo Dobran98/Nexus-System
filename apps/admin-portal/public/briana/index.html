@@ -48,7 +48,22 @@
   window.confirmarIngresoBriana = function() {
     if (!window._ssoUserBriana) return;
     const ssoData = { user: window._ssoUserBriana };
-    ROL = ssoData.user.isAdmin ? "admin" : (ssoData.user.role?.toLowerCase() === "analista" ? "analista" : "operador");
+    const u = ssoData.user || {};
+    const rLow = String(u.role || '').toLowerCase();
+    const isElevatedBriana = Boolean(
+      u.isFundadorDev ||
+      u.isSuperAdmin ||
+      u.isAdmin ||
+      u.isCoordinadorGeneral ||
+      u.isCoordinador ||
+      u.isSupervisor ||
+      rLow.includes('fundador') ||
+      rLow.includes('superadmin') ||
+      rLow.includes('admin') ||
+      rLow.includes('coordinador') ||
+      rLow.includes('supervisor')
+    );
+    ROL = isElevatedBriana ? "admin" : (rLow === "analista" ? "analista" : "operador");
     USUARIO_ACTUAL = ssoData.user.username || ssoData.user.name;
     const ext = ssoData.user.extension || "11001";
 

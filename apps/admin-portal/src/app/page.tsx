@@ -210,9 +210,14 @@ export default async function AdminHomePage() {
   const isBrando = isFounderEmail(userEmail) || rbac.isFundadorDev;
   const isFundadorDev = rbac.isFundadorDev;
   const isSuperAdmin = rbac.isSuperAdmin;
-  const isModuleAdmin = roles.includes('module_admin') || roles.includes('admin') || isSuperAdmin;
-  const isCoordinadorGeneral = legacyUser?.sub_rol?.toLowerCase().includes('coordinador general') || roles.includes('coordinador_general') || isSuperAdmin;
-  const isCoordinador = roles.includes('coordinador') || isCoordinadorGeneral;
+  const normRoles = rbac.normalizedRoles;
+  const isModuleAdmin = normRoles.includes('admin') || rbac.roleNames.includes('module_admin') || isSuperAdmin;
+  const isCoordinadorGeneral =
+    normRoles.includes('coordinador_general') ||
+    legacyUser?.sub_rol?.toLowerCase().includes('coordinador general') ||
+    isSuperAdmin;
+  const isCoordinador = normRoles.includes('coordinador') || isCoordinadorGeneral || isModuleAdmin;
+  const isSupervisor = normRoles.includes('supervisor') || isCoordinador;
 
   const canManageUsers = isSuperAdmin || isModuleAdmin || isCoordinadorGeneral;
   const moduleFlags = governance.modules;
@@ -225,7 +230,7 @@ export default async function AdminHomePage() {
   const canElec = checkModuleAccess('elecciones', rbac, governance).allowed;
   const canJade = checkModuleAccess('jade', rbac, governance).allowed;
   const canIngest = checkModuleAccess('ingest', rbac, governance).allowed;
-  const canUsersMod = canManageUsers && checkModuleAccess('users', rbac, governance).allowed;
+  const canUsersMod = checkModuleAccess('users', rbac, governance).allowed;
   const canProfileMod = checkModuleAccess('profile', rbac, governance).allowed;
 
   // Permisos efectivos por Modal (configurables desde Gobernanza Fundador Dev)
@@ -274,7 +279,7 @@ export default async function AdminHomePage() {
         ? 'Admin'
         : (isCoordinadorGeneral
           ? 'Coordinador General'
-          : (isCoordinador ? 'Coordinador' : (roles.includes('supervisor') ? 'Supervisor' : 'Analista - Operador')))));
+          : (isCoordinador ? 'Coordinador' : (isSupervisor ? 'Supervisor' : 'Analista - Operador')))));
   const initials = displayName
     .split(' ')
     .map((w: string) => w[0])

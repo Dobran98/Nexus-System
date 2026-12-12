@@ -3680,11 +3680,17 @@ document.addEventListener("DOMContentLoaded", function() {
         }
         
         // Fallbacks jerárquicos unificados
+        const roleNorm = String(currentUser.role || '').toLowerCase();
         if (isUserAdmin(currentUser) || subRolNorm.includes('coordinador general')) {
             const restricted = ['access-rules'];
             return !restricted.includes(String(accion).toLowerCase());
         }
-        if (subRolNorm.includes('coordinador de area') || subRolNorm === 'coordinador') {
+        if (
+            subRolNorm.includes('coordinador') ||
+            subRolNorm.includes('supervisor') ||
+            roleNorm.includes('coordinador') ||
+            roleNorm.includes('supervisor')
+        ) {
             return true;
         }
         if (subRolNorm.includes('operador')) {
@@ -7152,7 +7158,7 @@ document.addEventListener("DOMContentLoaded", function() {
         google.script.run.withSuccessHandler(function(res) {
             if (res.success) {
                 showNotification('Éxito', res.message, 'success');
-                if (currentUser.role === 'Admin') {
+                if (isUserAdmin(currentUser) || isUserSuperAdmin(currentUser)) {
                     cachedAdminData.manualRequests = null;
                     populateAdminManualRequestsTable();
                     cachedAdminData.attendance = null;

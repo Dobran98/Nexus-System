@@ -111,19 +111,32 @@ export async function getUserRbacContext(
   }
 
   // Fallback legacy si aún no tiene user_roles asignado
-  if (roleNames.length === 0) {
+  if (roleNames.length === 0 && email) {
     try {
-      const { data: leg } = await (supabase.from('usuarios') as any)
-        .select('rol, sub_rol')
-        .or(`email.eq.${email},usuario.eq.${email.split('@')[0]}`)
-        .maybeSingle();
+      const handle = email.split('@')[0];
+      const safeEmail = email.replace(/["\\,]/g, '');
+      const safeHandle = handle.replace(/["\\,]/g, '');
+      const { data: legRows } = await (supabase.from('usuarios') as any)
+        .select('email, usuario, rol, sub_rol')
+        .or(`email.ilike."${safeEmail}",usuario.ilike."${safeHandle}"`)
+        .limit(5);
+
+      const leg =
+        (legRows || []).find((r: any) => String(r.email || '').toLowerCase() === email) ||
+        (legRows || []).find((r: any) => String(r.usuario || '').toLowerCase() === handle) ||
+        (legRows || [])[0];
+
       if (leg) {
         const legRol = String(leg.rol || '').toLowerCase();
         const legSub = String(leg.sub_rol || '').toLowerCase();
-        if (legRol.includes('superadmin') || legSub.includes('superadmin')) roleNames.push('superadmin');
-        else if (legRol.includes('admin') || legSub.includes('coordinador general')) roleNames.push('admin');
-        else if (legSub.includes('coordinador')) roleNames.push('coordinador');
-        else if (legRol.includes('supervisor')) roleNames.push('supervisor');
+        const combined = `${legRol} ${legSub}`;
+        if (combined.includes('fundador')) roleNames.push('fundador_dev');
+        else if (combined.includes('superadmin')) roleNames.push('superadmin');
+        else if (combined.includes('coordinador general')) roleNames.push('coordinador_general');
+        else if (combined.includes('admin')) roleNames.push('admin');
+        else if (combined.includes('coordinador')) roleNames.push('coordinador');
+        else if (combined.includes('supervisor')) roleNames.push('supervisor');
+        else roleNames.push('analista_operador');
       }
     } catch {}
   }
@@ -167,7 +180,10 @@ export function evaluateModuleAccess(
   }
 
   if (flag.status === 'testing') {
-    return rbac.isSuperAdmin && (!flag.allowedRoles || flag.allowedRoles.includes('superadmin'));
+    if (Array.isArray(flag.allowedRoles) && flag.allowedRoles.length > 0) {
+      return rbac.normalizedRoles.some((roleKey) => flag.allowedRoles!.includes(roleKey));
+    }
+    return rbac.isSuperAdmin;
   }
 
   // Modo 'public': verificar matriz de roles explícitos o minRole

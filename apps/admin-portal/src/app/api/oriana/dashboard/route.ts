@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@intranet/auth/server';
+import { getServiceSupabase, getUserRbacContext } from '@/lib/rbac';
 
 // GET /api/oriana/dashboard
 // Devuelve métricas agregadas y listado de reportes analíticos desde v_oriana_reports_summary
@@ -146,6 +147,14 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
     }
 
+    const rbac = await getUserRbacContext(supabase, user);
+    if (!rbac.isSupervisorOrAbove) {
+      return NextResponse.json(
+        { error: 'Acceso restringido: Solo Supervisores, Coordinadores o Administradores pueden validar reportes.' },
+        { status: 403 }
+      );
+    }
+
     const body = await request.json();
     const { id, status, reviewer_notes } = body;
 
@@ -153,7 +162,8 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: 'ID o estado inválido' }, { status: 400 });
     }
 
-    const { error: updError } = await (supabase
+    const db = getServiceSupabase(supabase);
+    const { error: updError } = await (db
       .from('oriana_reports') as any)
       .update({
         status,

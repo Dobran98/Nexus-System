@@ -19,7 +19,7 @@ export function EmitirAvisoModal({ isOpen, onClose, currentUserEmail }: EmitirAv
   const [form, setForm] = useState({
     target_type: 'global' as 'global' | 'user' | 'role',
     target_email: '',
-    target_role: 'multi_operator',
+    target_role: 'analista_operador',
     modulo: 'general',
     prioridad: 'alta' as 'baja' | 'media' | 'alta' | 'urgente',
     popup: true,
@@ -35,12 +35,12 @@ export function EmitirAvisoModal({ isOpen, onClose, currentUserEmail }: EmitirAv
       const loadUsers = async () => {
         try {
           setLoadingUsers(true);
-          const res = await fetch('/api/admin/users');
+          const res = await fetch('/api/admin/users?mode=directory');
           if (res.ok) {
             const data = await res.json();
             if (data.users) {
               setUsers(data.users.map((u: any) => ({
-                id: u.id,
+                id: u.user_id || u.id || u.email,
                 email: u.email,
                 full_name: u.full_name || u.email,
                 role_name: u.role_name || 'Operador',
@@ -222,13 +222,12 @@ export function EmitirAvisoModal({ isOpen, onClose, currentUserEmail }: EmitirAv
                 onChange={(e) => setForm({ ...form, target_role: e.target.value })}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-rose-500"
               >
-                <option value="multi_operator">Analistas - Operadores</option>
+                <option value="analista_operador">Analistas - Operadores</option>
                 <option value="supervisor">Supervisores</option>
                 <option value="coordinador">Coordinadores</option>
                 <option value="coordinador_general">Coordinadores Generales</option>
-                <option value="module_admin">Administradores de Módulo</option>
-                <option value="data_analyst">Analistas de Datos</option>
-                <option value="auditor">Auditores</option>
+                <option value="admin">Administradores</option>
+                <option value="superadmin">Superadmins</option>
               </select>
             </div>
           )}

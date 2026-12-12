@@ -217,14 +217,18 @@ export async function GET(request: NextRequest) {
     // ── 2. MI BANDEJA DE TRABAJO ────────────────────────────────────────────
     if (action === 'my_queue') {
       const tokens = getOperatorTokens(user).map((t) => t.toLowerCase());
-      const canViewAll = rbac.isAdminOrCoord || rbac.isFundadorDev;
+      const canViewAll = rbac.isSupervisorOrAbove || rbac.isAdminOrCoord || rbac.isFundadorDev;
       const showAll = searchParams.get('scope') === 'all' && canViewAll;
 
       let query = supabase.from('reclasificacion_registros').select('*').eq('consolidado', false);
       if (loteIdParam) query = query.eq('lote_id', loteIdParam);
 
       if (!showAll) {
-        const orClauses = tokens.map((t) => `asignado_a_usuario.ilike.${t}`).join(',');
+        const orClauses = tokens
+          .map((t) => t.replace(/["\\,()]/g, '').trim())
+          .filter(Boolean)
+          .map((t) => `asignado_a_usuario.ilike."${t}"`)
+          .join(',');
         if (orClauses) query = query.or(orClauses);
       }
 

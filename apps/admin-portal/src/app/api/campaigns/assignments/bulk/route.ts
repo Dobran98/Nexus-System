@@ -1,24 +1,11 @@
 import { NextResponse } from 'next/server';
-import { createServerClient } from '@supabase/ssr';
-import { cookies } from 'next/headers';
-import type { Database } from '@intranet/database';
-import { getUserRbacContext } from '@/lib/rbac';
+import { createSupabaseServerClient } from '@intranet/auth/server';
+import { getServiceSupabase, getUserRbacContext } from '@/lib/rbac';
 
 // POST /api/campaigns/assignments/bulk
 // Inserta un batch de call_assignments en Supabase
 export async function POST(request: Request) {
-  const cookieStore = cookies();
-  const supabase = createServerClient<Database>(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        get(name: string) { return cookieStore.get(name)?.value; },
-        set() {},
-        remove() {},
-      },
-    }
-  );
+  const supabase = createSupabaseServerClient();
 
   // Verificar autenticación y permisos RBAC (Supervisor o superior)
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -46,7 +33,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Sin registros para insertar' }, { status: 400 });
   }
 
-  const { error, count } = await (supabase
+  const db = getServiceSupabase(supabase);
+  const { error, count } = await (db
     .from('call_assignments') as any)
     .insert(assignments);
 

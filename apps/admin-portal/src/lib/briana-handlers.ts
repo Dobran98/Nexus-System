@@ -49,11 +49,16 @@ export async function handleBrianaAction(action: string, args: any[] = [], body:
         usuarioReal = u.usuario || u.user_id || u.id_user || usuarioIn;
         const rNorm = String(u.rol || '').toLowerCase();
         const sNorm = String(u.sub_rol || '').toLowerCase();
+        const combined = `${rNorm} ${sNorm}`;
 
-        if (rNorm.includes('admin') || sNorm.includes('admin') || sNorm.includes('super')) {
+        if (
+          combined.includes('fundador') ||
+          combined.includes('superadmin') ||
+          combined.includes('admin') ||
+          combined.includes('coord') ||
+          combined.includes('superv')
+        ) {
           rolReal = 'admin';
-        } else if (rNorm.includes('coord') || sNorm.includes('coord') || sNorm.includes('superv')) {
-          rolReal = 'supervisor';
         } else {
           rolReal = 'operador';
         }

@@ -178,10 +178,18 @@ export async function POST(req: NextRequest) {
       ? Array.from(new Set(['fundador_dev', ...allowedRoles])) as NexusRoleKey[]
       : existingMod.allowedRoles || ['fundador_dev'];
 
+    const nextStatus = status || existingMod.status;
+    const nextOnlyFounderDev =
+      onlyFounderDev !== undefined
+        ? Boolean(onlyFounderDev)
+        : nextStatus === 'public'
+          ? false
+          : Boolean(existingMod.onlyFounderDev);
+
     const updatedMod = {
       ...existingMod,
-      status: status || existingMod.status,
-      onlyFounderDev: onlyFounderDev !== undefined ? Boolean(onlyFounderDev) : Boolean(existingMod.onlyFounderDev),
+      status: nextStatus,
+      onlyFounderDev: nextOnlyFounderDev,
       allowedRoles: nextModRoles,
       maintenance_message: message !== undefined ? message : existingMod.maintenance_message,
       updated_by: actor,

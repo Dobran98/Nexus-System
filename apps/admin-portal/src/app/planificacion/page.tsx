@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { ArrowLeft, ExternalLink, Compass, ShieldCheck, Database, FileSpreadsheet, Sparkles } from 'lucide-react';
 import { createSupabaseServerClient } from '@intranet/auth/server';
 import { redirect } from 'next/navigation';
-import { getUserRbacContext, checkModuleAccessAsync } from '@/lib/rbac';
+import { getUserRbacContext, checkModuleAccessAsync, canAccessModal } from '@/lib/rbac';
+import { getGovernanceConfigAsync } from '@/lib/moduleFlags';
 import { ModuleBlockedScreen } from '@/components/ModuleBlockedScreen';
 import { ModuleManualButton } from '@/components/ModuleManualButton';
 
@@ -29,8 +30,12 @@ export default async function PlanificacionPortalPage() {
     redirect('/login?redirectTo=/planificacion');
   }
 
-  const rbac = await getUserRbacContext(supabase, user);
+  const [rbac, governance] = await Promise.all([
+    getUserRbacContext(supabase, user),
+    getGovernanceConfigAsync(supabase),
+  ]);
   const access = await checkModuleAccessAsync('jade', rbac, supabase);
+  const canManualesModal = canAccessModal('manuales_modal', rbac, governance);
   if (!access.allowed && access.flag) {
     return (
       <ModuleBlockedScreen
@@ -68,17 +73,19 @@ export default async function PlanificacionPortalPage() {
         </div>
 
         <div className="flex items-center space-x-3 text-xs text-slate-400">
-          <ModuleManualButton initialModuleId="jade" />
-          <a
-            href="https://script.google.com/u/0/home/projects/1d8B9XsTjCS3RK5qQVZaZ7sFN2ML0GNRWlATI-J3H1YrnOdXN8BmFBR0Q/edit"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold text-emerald-300 bg-emerald-950/80 border border-emerald-800/80 hover:bg-emerald-900/60 transition-all shadow-sm"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Editor GAS JADE</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
+          {canManualesModal && <ModuleManualButton initialModuleId="jade" />}
+          {rbac.isFundadorDev && (
+            <a
+              href="https://script.google.com/u/0/home/projects/1d8B9XsTjCS3RK5qQVZaZ7sFN2ML0GNRWlATI-J3H1YrnOdXN8BmFBR0Q/edit"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold text-emerald-300 bg-emerald-950/80 border border-emerald-800/80 hover:bg-emerald-900/60 transition-all shadow-sm"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Editor GAS JADE</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
         </div>
       </header>
 

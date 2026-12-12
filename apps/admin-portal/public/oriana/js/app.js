@@ -33,6 +33,7 @@ function classifyOrianaRole(rawRol, ssoMeta) {
   const rolUp = String(rawRol || '').toUpperCase().trim();
   const isSuper = Boolean(
     ssoMeta?.isFounder ||
+    ssoMeta?.isFundadorDev ||
     ssoMeta?.isSuperAdmin ||
     ssoMeta?.isAdmin ||
     rolUp.includes('FUNDADOR') ||

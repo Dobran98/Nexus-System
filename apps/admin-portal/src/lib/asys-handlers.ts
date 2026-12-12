@@ -396,8 +396,10 @@ export async function handleAsysAction(
       if (!valid) return null;
 
       const role = String(u.rol || 'Operador').trim();
+      const subRolRaw = String(u.sub_rol || '').trim();
+      const combinedRole = `${role} ${subRolRaw}`.toLowerCase();
       const isSuper = isSuperAdminRow(u);
-      const isAdm = isSuper || role.toLowerCase().includes('admin') || role.toLowerCase().includes('coordinador general');
+      const isAdm = isSuper || combinedRole.includes('admin') || combinedRole.includes('coordinador general');
 
       return {
         userId: u.user_id || u.id_user || u.usuario,

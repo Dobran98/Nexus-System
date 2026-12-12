@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@intranet/auth/server';
-import { isFounderEmail } from '@/lib/rbac';
+import { getUserRbacContext } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,40 +23,43 @@ export async function GET() {
       .eq('id', authUser.id)
       .maybeSingle();
 
-    // 2. Obtener roles asignados
-    const { data: rolesData } = await (supabase
-      .from('user_roles') as any)
-      .select('roles!inner(name)')
-      .eq('user_id', authUser.id);
+    // 2. Obtener roles consolidados (user_roles + fallback legacy usuarios + fundador)
+    const rbac = await getUserRbacContext(supabase, authUser);
+    const roleNames: string[] = [...rbac.roleNames];
+    const normRoles = rbac.normalizedRoles;
+    const isFundadorDev = rbac.isFundadorDev;
+    const isSuperAdmin = rbac.isSuperAdmin;
+    const isModuleAdmin = normRoles.includes('admin') || roleNames.includes('module_admin') || isSuperAdmin;
+    const isCoordinadorGeneral = normRoles.includes('coordinador_general') || isModuleAdmin;
+    const isCoordinador = normRoles.includes('coordinador') || isCoordinadorGeneral;
+    const isSupervisor = normRoles.includes('supervisor') || isCoordinador;
+    const isAnalistaOperador = normRoles.includes('analista_operador');
 
-    const roleNames: string[] = (rolesData ?? []).map((r: any) => r.roles?.name as string).filter(Boolean);
-    const isFundadorDev = isFounderEmail(email) || roleNames.includes('fundador_dev');
-    let isSuperAdmin = roleNames.includes('superadmin') || isFundadorDev;
-    const isModuleAdmin = roleNames.includes('admin') || roleNames.includes('module_admin') || isSuperAdmin;
-    const isCoordinadorGeneral = roleNames.includes('coordinador_general') || isModuleAdmin;
-    const isCoordinador = roleNames.includes('coordinador') || isCoordinadorGeneral;
-    const isSupervisor = roleNames.includes('supervisor') || isCoordinador;
-    const isAnalistaOperador = roleNames.includes('analista_operador') || roleNames.includes('multi_operator') || roleNames.includes('operator');
-
-    // 3. Obtener registro de la tabla legacy `usuarios`
+    // 3. Obtener registro de la tabla legacy `usuarios` (coincidencia exacta, sin substring)
     let legacyUser: any = null;
+    const emailLower = email.toLowerCase();
+    const handleLower = emailLower.split('@')[0];
+    const safeEmail = emailLower.replace(/["\\,]/g, '');
+    const safeHandle = handleLower.replace(/["\\,]/g, '');
     const { data: legacyMatches } = await (supabase
       .from('usuarios') as any)
       .select('*')
-      .or(`email.eq.${email},usuario.ilike.%${email.split('@')[0]}%`);
+      .or(`email.ilike."${safeEmail}",usuario.ilike."${safeHandle}"`)
+      .limit(5);
 
     if (legacyMatches && legacyMatches.length > 0) {
-      legacyUser = legacyMatches[0];
-    } else {
-      // Buscar por nombre si no coincide por correo
-      if (profile?.full_name) {
-        const { data: nameMatches } = await (supabase
-          .from('usuarios') as any)
-          .select('*')
-          .ilike('nombre_apellido', `%${profile.full_name}%`);
-        if (nameMatches && nameMatches.length > 0) {
-          legacyUser = nameMatches[0];
-        }
+      legacyUser =
+        legacyMatches.find((r: any) => String(r.email || '').toLowerCase() === emailLower) ||
+        legacyMatches.find((r: any) => String(r.usuario || '').toLowerCase() === handleLower) ||
+        legacyMatches[0];
+    } else if (profile?.full_name) {
+      const { data: nameMatches } = await (supabase
+        .from('usuarios') as any)
+        .select('*')
+        .ilike('nombre_apellido', profile.full_name.trim())
+        .limit(3);
+      if (nameMatches && nameMatches.length > 0) {
+        legacyUser = nameMatches[0];
       }
     }
 
@@ -132,7 +135,7 @@ export async function GET() {
         role: resolvedRole,
         subRol: resolvedSubRol,
         roles: roleNames,
-        isAdmin: isSuperAdmin || isModuleAdmin || resolvedRole.toLowerCase() === 'admin',
+        isAdmin: isSuperAdmin || isModuleAdmin || isCoordinadorGeneral || resolvedRole.toLowerCase() === 'admin',
         isSuperAdmin: isSuperAdmin,
         isFundadorDev: isFundadorDev,
         isCoordinadorGeneral: isCoordinadorGeneral,

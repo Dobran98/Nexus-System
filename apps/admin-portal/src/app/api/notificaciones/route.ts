@@ -72,11 +72,12 @@ export async function PATCH(req: NextRequest) {
       updatePayload.notas_resolucion = notas_resolucion;
     }
 
+    const safeEmail = String(authData.user.email || '').trim().replace(/["\\,]/g, '');
     const { data, error } = await (supabase
       .from('nexus_notificaciones') as any)
       .update(updatePayload)
       .eq('id', id)
-      .or(`user_id.eq.${authData.user.id},user_email.eq.${authData.user.email || ''},user_email.eq.global@impress.com`)
+      .or(`user_id.eq.${authData.user.id},user_email.ilike."${safeEmail}",user_email.eq.global@impress.com`)
       .select()
       .maybeSingle();
 
@@ -173,31 +174,92 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 2. Envío por Rol Específico
+    // 2. Envío por Rol Específico (soporta alias españoles + legacy y funciona sin service_role)
     if (target_type === 'role' && target_role) {
-      const serviceSb = getServiceSupabase();
-      const { data: roleUsers, error: roleError } = await (serviceSb
-        .from('user_roles') as any)
-        .select('user_id, roles!inner(name)')
-        .eq('roles.name', target_role);
+      const db = getServiceSupabase(supabase);
+      const roleAliasMap: Record<string, string[]> = {
+        analista_operador: ['analista_operador', 'multi_operator', 'operator'],
+        multi_operator: ['analista_operador', 'multi_operator', 'operator'],
+        supervisor: ['supervisor'],
+        coordinador: ['coordinador', 'coordinator'],
+        coordinador_general: ['coordinador_general', 'module_admin', 'admin'],
+        admin: ['admin', 'module_admin', 'coordinador_general'],
+        module_admin: ['admin', 'module_admin', 'coordinador_general'],
+        superadmin: ['superadmin'],
+        fundador_dev: ['fundador_dev'],
+        data_analyst: ['data_analyst', 'analista'],
+        auditor: ['auditor'],
+      };
+      const targetKey = String(target_role).toLowerCase().trim();
+      const candidateRoles = roleAliasMap[targetKey] || [targetKey];
 
-      if (roleError) {
-        return NextResponse.json({ error: roleError.message }, { status: 500 });
-      }
+      const recipients = new Map<string, { user_id: string | null; user_email: string }>();
 
-      const emailById = new Map<string, string>();
+      // 2a. Buscar en user_roles (usando sesión autenticada o service_role)
       try {
-        const { data: authList } = await serviceSb.auth.admin.listUsers({ perPage: 1000 });
-        for (const au of authList?.users || []) {
-          if (au.id && au.email) emailById.set(au.id, au.email);
+        const { data: roleUsers } = await (db
+          .from('user_roles') as any)
+          .select('user_id, roles!inner(name)')
+          .in('roles.name', candidateRoles);
+
+        const emailById = new Map<string, string>();
+        try {
+          const { data: authList } = await db.auth.admin.listUsers({ perPage: 1000 });
+          for (const au of authList?.users || []) {
+            if (au.id && au.email) emailById.set(au.id, au.email);
+          }
+        } catch {
+          // Sin service_role: se complementará con tabla usuarios
         }
-      } catch {
-        // continuar con user_id si no hay service_role
+
+        for (const ru of roleUsers || []) {
+          if (!ru.user_id) continue;
+          const em = emailById.get(ru.user_id) || '';
+          recipients.set(em ? em.toLowerCase() : ru.user_id, { user_id: ru.user_id, user_email: em });
+        }
+      } catch (roleErr) {
+        console.warn('Advertencia consultando user_roles en notificaciones:', roleErr);
       }
 
-      const notificationsToInsert = (roleUsers || []).map((ru: any) => ({
-        user_id: ru.user_id,
-        user_email: emailById.get(ru.user_id) || '',
+      // 2b. Complementar desde tabla legacy usuarios (garantiza envío incluso sin service_role o sin user_roles)
+      try {
+        const { data: allLegacy } = await (db
+          .from('usuarios') as any)
+          .select('user_id, email, rol, sub_rol, estado');
+
+        for (const u of allLegacy || []) {
+          if (String(u.estado || 'Activo').toLowerCase() === 'inactivo') continue;
+          const uEmail = String(u.email || '').trim();
+          const comb = `${u.rol || ''} ${u.sub_rol || ''}`.toLowerCase();
+          const matchesTarget =
+            (targetKey === 'analista_operador' || targetKey === 'multi_operator')
+              ? (!comb.includes('superadmin') && !comb.includes('fundador') && !comb.includes('admin') && !comb.includes('coordinador') && !comb.includes('supervisor'))
+              : targetKey === 'supervisor'
+                ? comb.includes('supervisor')
+                : targetKey === 'coordinador'
+                  ? (comb.includes('coordinador') && !comb.includes('coordinador general'))
+                  : (targetKey === 'coordinador_general' || targetKey === 'admin' || targetKey === 'module_admin')
+                    ? (comb.includes('coordinador general') || (comb.includes('admin') && !comb.includes('superadmin')))
+                    : targetKey === 'superadmin'
+                      ? comb.includes('superadmin')
+                      : comb.includes(targetKey);
+
+          if (matchesTarget && (uEmail || u.user_id)) {
+            const key = uEmail ? uEmail.toLowerCase() : String(u.user_id);
+            if (!recipients.has(key)) {
+              recipients.set(key, { user_id: u.user_id || null, user_email: uEmail });
+            } else if (uEmail && !recipients.get(key)?.user_email) {
+              recipients.set(key, { user_id: recipients.get(key)!.user_id || u.user_id || null, user_email: uEmail });
+            }
+          }
+        }
+      } catch (legErr) {
+        console.warn('Advertencia consultando usuarios en notificaciones:', legErr);
+      }
+
+      const notificationsToInsert = Array.from(recipients.values()).map((r) => ({
+        user_id: r.user_id,
+        user_email: r.user_email,
         titulo,
         descripcion,
         modulo,
@@ -209,13 +271,19 @@ export async function POST(req: NextRequest) {
       }));
 
       if (notificationsToInsert.length > 0) {
-        await (serviceSb.from('nexus_notificaciones') as any).insert(notificationsToInsert);
+        const { error: insErr } = await (db.from('nexus_notificaciones') as any).insert(notificationsToInsert);
+        if (insErr) {
+          return NextResponse.json({ error: insErr.message }, { status: 500 });
+        }
       }
 
       return NextResponse.json({
         success: true,
         count: notificationsToInsert.length,
-        message: `Aviso segmentado enviado a ${notificationsToInsert.length} usuarios con rol ${target_role}.`,
+        message:
+          notificationsToInsert.length > 0
+            ? `Aviso segmentado enviado a ${notificationsToInsert.length} usuarios con rol ${target_role}.`
+            : `No se encontraron usuarios activos con el rol ${target_role}.`,
       });
     }
 

@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@intranet/auth/server';
 
+// Fecha local oficial de Venezuela (UTC-4) en formato YYYY-MM-DD
+function getVenezuelaDateYmd(): string {
+  const now = new Date();
+  const vetMs = now.getTime() - 4 * 60 * 60 * 1000;
+  return new Date(vetMs).toISOString().split('T')[0];
+}
+
 // GET /api/attendance/clock
 // Devuelve el estado actual de asistencia del usuario para hoy
 export async function GET() {
@@ -11,7 +18,7 @@ export async function GET() {
       return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
     }
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = getVenezuelaDateYmd();
 
     // Buscar registro de hoy
     const { data: record } = await (supabase
@@ -79,7 +86,7 @@ export async function POST(request: Request) {
     device_fingerprint = device_fingerprint.slice(0, 128);
 
     const now = new Date().toISOString();
-    const today = now.split('T')[0]; // 'YYYY-MM-DD'
+    const today = getVenezuelaDateYmd(); // 'YYYY-MM-DD' hora local Venezuela (UTC-4)
 
     let targetAttendanceId = body.attendance_id;
 

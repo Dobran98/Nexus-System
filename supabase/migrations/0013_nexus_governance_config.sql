@@ -160,18 +160,18 @@ VALUES (
       "encuestas_modal": {
         "id": "encuestas_modal",
         "name": "Modal: Sondeos & Encuestas",
-        "description": "Acceso al modal de encuestas operativas, resultados e historial",
+        "description": "Acceso al modal de encuestas operativas, respuestas, resultados e historial",
         "enabled": true,
         "onlyFounderDev": false,
-        "allowedRoles": ["fundador_dev", "superadmin", "admin", "coordinador_general"]
+        "allowedRoles": ["fundador_dev", "superadmin", "admin", "coordinador_general", "coordinador", "supervisor", "analista_operador"]
       },
       "emitir_aviso_modal": {
         "id": "emitir_aviso_modal",
         "name": "Modal: Emitir Aviso Transversal",
-        "description": "Difusión de comunicados institucionales desde la barra superior",
+        "description": "Difusión de comunicados institucionales desde la barra superior y /users",
         "enabled": true,
         "onlyFounderDev": false,
-        "allowedRoles": ["fundador_dev", "superadmin"]
+        "allowedRoles": ["fundador_dev", "superadmin", "admin", "coordinador_general", "coordinador", "supervisor"]
       },
       "asys_admin_bridge_modal": {
         "id": "asys_admin_bridge_modal",
@@ -179,7 +179,7 @@ VALUES (
         "description": "Puente de monitoreo y marcaje manual ASYS dentro de Gestión de Usuarios",
         "enabled": true,
         "onlyFounderDev": false,
-        "allowedRoles": ["fundador_dev", "superadmin", "admin", "coordinador_general"]
+        "allowedRoles": ["fundador_dev", "superadmin", "admin", "coordinador_general", "coordinador", "supervisor"]
       },
       "module_governance_modal": {
         "id": "module_governance_modal",
