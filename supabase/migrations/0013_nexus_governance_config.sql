@@ -188,6 +188,14 @@ VALUES (
         "enabled": true,
         "onlyFounderDev": true,
         "allowedRoles": ["fundador_dev"]
+      },
+      "error_logs_modal": {
+        "id": "error_logs_modal",
+        "name": "Modal: Registro de Errores & Telemetría Dev",
+        "description": "Monitor deduplicado de fallos, ocurrencias, rutas y acciones disparadoras",
+        "enabled": true,
+        "onlyFounderDev": true,
+        "allowedRoles": ["fundador_dev"]
       }
     }
   }'::jsonb,

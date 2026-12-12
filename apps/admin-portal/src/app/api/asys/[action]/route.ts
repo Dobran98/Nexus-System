@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { handleAsysAction } from '@/lib/asys-handlers';
 import { createSupabaseServerClient } from '@intranet/auth/server';
 import { getServiceSupabase, getUserRbacContext } from '@/lib/rbac';
+import { recordErrorLog } from '@/lib/errorLogger';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,9 +40,44 @@ export async function POST(
 
     const sessionContext = { isSuperAdmin, isAdmin, email: requesterEmail, user: authUser, supabaseClient };
     const result = await handleAsysAction(action, args, body, sessionContext);
+    if (result && typeof result === 'object' && result.success === false) {
+      const errMsg = String(result.error || result.message || `Fallo en acción ASYS:${action}`);
+      if (!errMsg.toLowerCase().includes('contraseña') && !errMsg.toLowerCase().includes('credenciales')) {
+        void recordErrorLog(
+          {
+            module: 'asys',
+            route: `/api/asys/${action}`,
+            actionTrigger: `ASYS:${action}`,
+            message: errMsg,
+            httpStatus: 200,
+            severity: 'warning',
+            source: 'spa',
+            userEmail: requesterEmail,
+            userRole: isSuperAdmin ? 'superadmin' : isAdmin ? 'admin' : 'operador',
+          },
+          supabaseClient
+        );
+      }
+    }
     return NextResponse.json(result);
   } catch (err: any) {
     console.error(`Error procesando acción /api/asys/${params?.action}:`, err);
+    try {
+      const supabase = createSupabaseServerClient();
+      await recordErrorLog(
+        {
+          module: 'asys',
+          route: `/api/asys/${params?.action}`,
+          actionTrigger: `ASYS:${params?.action}`,
+          message: err?.message || 'Error interno en el servidor ASYS',
+          stack: err?.stack || '',
+          httpStatus: 500,
+          severity: 'critical',
+          source: 'api',
+        },
+        getServiceSupabase(supabase)
+      );
+    } catch {}
     return NextResponse.json(
       { success: false, error: err.message || 'Error interno en el servidor' },
       { status: 500 }

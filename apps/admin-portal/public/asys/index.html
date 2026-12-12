@@ -6,6 +6,35 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
     <meta name="description" content="Sistema de Asistencia QR con Geolocalización">
     <title>Sistema de Asistencia</title>
+    <script>
+      (function() {
+        if (window.__asysErrHook) return;
+        window.__asysErrHook = true;
+        function reportToNexus(actionTrigger, message, stack) {
+          try {
+            if (!message || String(message).includes('ResizeObserver')) return;
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage({
+                type: 'NEXUS_REPORT_ERROR',
+                module: 'asys',
+                route: '/asistencia',
+                actionTrigger: actionTrigger,
+                message: String(message),
+                stack: stack ? String(stack) : '',
+                severity: 'error'
+              }, window.location.origin);
+            }
+          } catch (_) {}
+        }
+        window.addEventListener('error', function(e) {
+          reportToNexus('ASYS:JS:' + (e.lineno || 0), e.message || (e.error && e.error.message), e.error && e.error.stack);
+        });
+        window.addEventListener('unhandledrejection', function(e) {
+          var r = e.reason;
+          reportToNexus('ASYS:Promise', (r && (r.message || r.error)) || String(r || 'Promesa rechazada'), r && r.stack);
+        });
+      })();
+    </script>
 
     <!-- Librerías CSS -->
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet" type="text/css">

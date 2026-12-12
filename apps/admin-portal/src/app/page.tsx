@@ -24,6 +24,7 @@ import { NotificationCenter } from '../components/NotificationCenter';
 import { AdminHeaderActions } from '@/components/AdminHeaderActions';
 import { EncuestasHeaderButton } from '@/components/EncuestasHeaderButton';
 import { ModuleGovernanceButton } from '@/components/ModuleGovernanceButton';
+import { ErrorLogsButton } from '@/components/ErrorLogsButton';
 import { ModuleManualButton } from '@/components/ModuleManualButton';
 import { WorkstationQuickActions } from '@/components/WorkstationQuickActions';
 import { getGovernanceConfigAsync } from '@/lib/moduleFlags';
@@ -237,6 +238,7 @@ export default async function AdminHomePage() {
   const canManualesModal = canAccessModal('manuales_modal', rbac, governance);
   const canEncuestasModal = canAccessModal('encuestas_modal', rbac, governance);
   const canGovModal = canAccessModal('module_governance_modal', rbac, governance);
+  const canErrorLogsModal = canAccessModal('error_logs_modal', rbac, governance);
   const canAvisoModal = canAccessModal('emitir_aviso_modal', rbac, governance);
   const canNotifModal = canAccessModal('notificaciones_modal', rbac, governance);
   const canWorkstationModal = canAccessModal('workstation_quick_actions', rbac, governance);
@@ -330,6 +332,9 @@ export default async function AdminHomePage() {
               isFundadorDev={isFundadorDev}
               canOpen={canGovModal}
             />
+
+            {/* 🐞 Registro Deduplicado de Errores (Solo Fundador Dev & roles autorizados) */}
+            <ErrorLogsButton canOpen={canErrorLogsModal} />
 
             {/* 📢 Botón Rápido de Aviso para roles autorizados */}
             <AdminHeaderActions canEmitAviso={canAvisoModal} currentUserEmail={user?.email || ''} />

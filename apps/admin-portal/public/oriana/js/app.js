@@ -1,4 +1,33 @@
 
+// ─── MONITOR SILENCIOSO DE ERRORES HACIA NEXUS ───
+(function() {
+  if (window.__orianaErrHook) return;
+  window.__orianaErrHook = true;
+  function reportToNexus(actionTrigger, message, stack) {
+    try {
+      if (!message || String(message).includes('ResizeObserver')) return;
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({
+          type: 'NEXUS_REPORT_ERROR',
+          module: 'oriana',
+          route: '/oriana',
+          actionTrigger: actionTrigger,
+          message: String(message),
+          stack: stack ? String(stack) : '',
+          severity: 'error'
+        }, window.location.origin);
+      }
+    } catch (_) {}
+  }
+  window.addEventListener('error', function(e) {
+    reportToNexus('ORIANA:JS:' + (e.lineno || 0), e.message || (e.error && e.error.message), e.error && e.error.stack);
+  });
+  window.addEventListener('unhandledrejection', function(e) {
+    var r = e.reason;
+    reportToNexus('ORIANA:Promise', (r && (r.message || r.error)) || String(r || 'Promesa rechazada'), r && r.stack);
+  });
+})();
+
 // ─── GATE DE IDENTIDAD NEXUS SSO ───
 window.mostrarTarjetaIngresoOriana = function(userData) {
   window._ssoUserTemp = userData;
