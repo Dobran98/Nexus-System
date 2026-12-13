@@ -42,35 +42,18 @@ export default function LoginPage() {
 
       {/* Contenedor Exterior */}
       <div className="w-full max-w-5xl relative z-10 flex flex-col items-center">
-        
-        {/* ── BRANDING SUPERIOR: NOMBRE NEXUS CON TIPOGRAFÍA REFINADA ── */}
-        <div className="text-center mb-8 space-y-2">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-slate-900/80 border border-slate-700/60 shadow-inner backdrop-blur-md">
-            <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-            <span className="text-[11px] font-bold uppercase tracking-[0.25em] text-slate-300">
-              Plataforma Institucional Centralizada
-            </span>
-          </div>
-          <h1 className="text-5xl sm:text-6xl font-black tracking-[0.2em] text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-sky-200 to-indigo-400 font-mono drop-shadow-xl select-none">
-            NEXUS
-          </h1>
-          <p className="text-xs uppercase tracking-[0.2em] font-medium text-slate-400">
-            Ecosistema de Operaciones & Asistencia
-          </p>
-        </div>
-
         {/* ── MODAL DUAL-PANE: PORTADA LIMPIA + FORMULARIO LOGIN ── */}
         <div className="w-full bg-slate-900/90 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden backdrop-blur-xl grid grid-cols-1 lg:grid-cols-12 min-h-[500px]">
           
-          {/* ── PANEL IZQUIERDO: PORTADA ASYS LIMPIA Y COMPLETA ── */}
-          <div className="hidden lg:block lg:col-span-6 relative overflow-hidden bg-slate-950 border-r border-slate-800/80">
+          {/* ── PANEL IZQUIERDO: PORTADA INSTITUCIONAL LIMPIA ── */}
+          <div className="hidden lg:block lg:col-span-6 relative overflow-hidden bg-slate-100 border-r border-slate-800/80">
             {/* Imagen portada completa sin textos superpuestos ni overlays pesados */}
             <div 
               className="absolute inset-0 bg-cover bg-center transition-transform duration-700 hover:scale-105"
-              style={{ backgroundImage: `url('https://i.imgur.com/iC9TjWF.png')` }}
+              style={{ backgroundImage: `url('/images/nexus-login-logo.jpg')` }}
             />
             {/* Sutil viñeta lateral para integración armónica con el panel derecho */}
-            <div className="absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-slate-950/20 pointer-events-none" />
+            <div className="absolute inset-0 bg-gradient-to-r from-transparent via-transparent to-slate-950/15 pointer-events-none" />
           </div>
 
           {/* ── PANEL DERECHO: FORMULARIO DE ACCESO NEXUS ── */}
