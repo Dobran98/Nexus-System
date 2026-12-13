@@ -9,13 +9,12 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-// Mapea claves de rol Nexus (español) al CHECK constraint de public.roles
+// Mapea claves de rol Nexus al conjunto oficial de public.roles (migración 0016)
 function mapRoleToDbRoleName(roleName: string): string {
   const key = String(roleName || '').toLowerCase().trim();
-  if (key === 'analista_operador' || key === 'operator') return 'multi_operator';
-  if (key === 'admin' || key === 'coordinador_general') return 'module_admin';
-  if (key === 'coordinador' || key === 'coordinator') return 'supervisor';
-  return key || 'multi_operator';
+  if (key === 'operator') return 'analista_operador';
+  if (key === 'coordinator') return 'coordinador';
+  return key || 'analista_operador';
 }
 
 // Helper unificado con RBAC + Gobernanza Dev
@@ -387,12 +386,28 @@ export async function PATCH(req: NextRequest) {
     }
 
     const dbRoleName = roleName ? mapRoleToDbRoleName(roleName) : '';
+    const trimmedSubRol = subRol ? subRol.trim() : '';
+    const effectivePatchSubRol =
+      trimmedSubRol && trimmedSubRol.toLowerCase() !== 'operador/a'
+        ? trimmedSubRol
+        : dbRoleName === 'coordinador_general'
+          ? 'Coordinador General'
+          : dbRoleName === 'coordinador'
+            ? 'Coordinador de Área'
+            : dbRoleName === 'supervisor'
+              ? 'Supervisor de Sala'
+              : dbRoleName === 'admin'
+                ? 'Coordinador General - Admin'
+                : dbRoleName === 'superadmin'
+                  ? 'Superadmin'
+                  : trimmedSubRol;
+
     const { data: result, error: rpcError } = await (supabase.rpc as any)('nexus_admin_update_user', {
       p_user_id: userId,
       p_full_name: fullName ? fullName.trim() : null,
       p_document_id: documentId ? documentId.trim() : null,
       p_role_name: dbRoleName,
-      p_sub_rol: subRol ? subRol.trim() : '',
+      p_sub_rol: effectivePatchSubRol,
       p_turno: turno || 'Mañana',
       p_phone: phoneNumber ? phoneNumber.trim() : '',
       p_address: address ? address.trim() : '',

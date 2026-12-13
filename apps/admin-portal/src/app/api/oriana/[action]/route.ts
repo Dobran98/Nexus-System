@@ -15,12 +15,14 @@ export async function POST(
     const body = await req.json().catch(() => ({}));
     const args = body.args || [];
 
-    const result = await handleOrianaAction(action, args, body);
+    const supabase = createSupabaseServerClient();
+    const db = getServiceSupabase(supabase);
+
+    const result = await handleOrianaAction(action, args, body, db);
     if (result && typeof result === 'object' && result.success === false) {
       const errMsg = String(result.message || result.error || `Fallo en acción ORIANA:${action}`);
       if (!errMsg.toLowerCase().includes('contraseña') && !errMsg.toLowerCase().includes('ya existe reporte')) {
         try {
-          const supabase = createSupabaseServerClient();
           const { data: authData } = await supabase.auth.getUser();
           void recordErrorLog(
             {
@@ -33,7 +35,7 @@ export async function POST(
               source: 'spa',
               userEmail: authData?.user?.email || '',
             },
-            getServiceSupabase(supabase)
+            db
           );
         } catch {}
       }

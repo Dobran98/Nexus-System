@@ -531,18 +531,31 @@ export async function handleAsysAction(
 
     // ── 3. DASHBOARD COORDINADOR & USUARIO ──────────────────────────────────
     case 'getCoordinatorDashboardData_Phase1': {
-      const startDate = args[0] || undefined;
-      const endDate = args[1] || undefined;
-      const [users, attendance, accessRulesRes] = await Promise.all([
+      const hasAreasFirst = Array.isArray(args[0]);
+      const startDate = hasAreasFirst ? (args[1] || undefined) : (args[0] || undefined);
+      const endDate = hasAreasFirst ? (args[2] || undefined) : (args[1] || undefined);
+      const [users, attendance, openSessions, accessRulesRes, permPendRes, subPendRes] = await Promise.all([
         fetchUsersList(db, isSuperAdminCaller),
         fetchAttendanceList(db, 'admin', startDate, endDate),
+        computeOpenSessions(db),
         db.from('permisos_roles').select('*'),
+        db.from('permisos').select('*', { count: 'exact', head: true }).eq('estado', 'Pendiente'),
+        db.from('suplencias').select('*', { count: 'exact', head: true }).eq('estado', 'Pendiente'),
       ]);
-      const stats = await computeAdminStats(db, users, startDate, endDate);
+      const [stats, absentees] = await Promise.all([
+        computeAdminStats(db, users, startDate, endDate),
+        computeAbsentees(db, users),
+      ]);
       return {
-        stats,
+        stats: {
+          ...stats,
+          pendingPerms: permPendRes.count || 0,
+          pendingSubs: subPendRes.count || 0,
+        },
         users,
         attendance,
+        openSessions,
+        absentees,
         accessRules: (accessRulesRes?.data || []).map((r: any) => ({
           reglaId: r.regla_id,
           subRol: r.sub_rol,
@@ -554,21 +567,39 @@ export async function handleAsysAction(
     }
 
     case 'getCoordinatorDashboardData_Phase2': {
-      const startDate = args[0] || undefined;
-      const endDate = args[1] || undefined;
-      const [dutiesRes, permRes, subRes, hoursReport, manRes, warnRes] = await Promise.all([
+      const hasAreasFirst = Array.isArray(args[0]);
+      const areasFilter = hasAreasFirst ? args[0] : undefined;
+      const startDate = hasAreasFirst ? (args[1] || undefined) : (args[0] || undefined);
+      const endDate = hasAreasFirst ? (args[2] || undefined) : (args[1] || undefined);
+      const [dutiesRes, permRes, subRes, hoursReport, manRes, warnRes, wTypesRes, areaRes] = await Promise.all([
         db.from('guardias').select('*').order('fecha', { ascending: false }).limit(100),
         db.from('permisos').select('*').order('created_at', { ascending: false }).limit(200),
         db.from('suplencias').select('*').order('created_at', { ascending: false }).limit(200),
-        computeHoursReport(db, startDate, endDate),
+        computeHoursReport(db, startDate, endDate, areasFilter),
         db.from('solicitudes_manuales').select('*').order('created_at', { ascending: false }).limit(200),
         db.from('amonestaciones').select('*').order('created_at', { ascending: false }).limit(200),
+        db.from('tipos_amonestacion').select('*').order('created_at', { ascending: false }),
+        db.from('areas_trabajo').select('*').order('nombre_area', { ascending: true }),
       ]);
       return {
         duties: (dutiesRes.data || []).map(mapDutyRow),
         permissions: (permRes.data || []).map(mapPermissionRow),
         substitutions: (subRes.data || []).map(mapSubstitutionRow),
         hoursReport,
+        areas: (areaRes.data || []).map((a: any) => ({
+          areaId: a.id_area,
+          nombreArea: a.nombre_area,
+          creadoPor: 'Sistema',
+        })),
+        warningTypes: (wTypesRes.data || []).map((t: any) => ({
+          tipoId: t.tipo_id || String(t.id),
+          nombre: t.nombre || '',
+          descripcion: t.descripcion || '',
+          gravedad: t.gravedad || 'Leve',
+          autoActivar: Boolean(t.auto_activar),
+          condicionAuto: t.condicion_auto || '',
+          estado: t.estado || 'Activo',
+        })),
         schedules: [],
         approvedSchedules: [],
         manualRequests: (manRes.data || []).map((m: any) => ({
@@ -596,15 +627,27 @@ export async function handleAsysAction(
     }
 
     case 'refreshCoordinatorDashboardFiltered': {
-      const startDate = args[0] || undefined;
-      const endDate = args[1] || undefined;
-      const [users, attendance, hoursReport] = await Promise.all([
+      const hasAreasFirst = Array.isArray(args[0]);
+      const areasFilter = hasAreasFirst ? args[0] : undefined;
+      const startDate = hasAreasFirst ? (args[1] || undefined) : (args[0] || undefined);
+      const endDate = hasAreasFirst ? (args[2] || undefined) : (args[1] || undefined);
+      const [users, attendance, hoursReport, permPendRes, subPendRes] = await Promise.all([
         fetchUsersList(db, isSuperAdminCaller),
         fetchAttendanceList(db, 'admin', startDate, endDate),
-        computeHoursReport(db, startDate, endDate),
+        computeHoursReport(db, startDate, endDate, areasFilter),
+        db.from('permisos').select('*', { count: 'exact', head: true }).eq('estado', 'Pendiente'),
+        db.from('suplencias').select('*', { count: 'exact', head: true }).eq('estado', 'Pendiente'),
       ]);
       const stats = await computeAdminStats(db, users, startDate, endDate);
-      return { stats, attendance, hoursReport };
+      return {
+        stats: {
+          ...stats,
+          pendingPerms: permPendRes.count || 0,
+          pendingSubs: subPendRes.count || 0,
+        },
+        attendance,
+        hoursReport,
+      };
     }
 
     case 'getUserDashboardData': {
@@ -699,8 +742,14 @@ export async function handleAsysAction(
     }
 
     // ── 5. ASISTENCIAS Y MARCAJE MANUAL ─────────────────────────────────────
+    case 'getAttendanceRecordsForCoordinator': {
+      const hasAreasFirst = Array.isArray(args[0]);
+      const startDate = hasAreasFirst ? (args[1] || undefined) : (args[0] || undefined);
+      const endDate = hasAreasFirst ? (args[2] || undefined) : (args[1] || undefined);
+      return fetchAttendanceList(db, 'admin', startDate, endDate);
+    }
+
     case 'getAttendanceRecords':
-    case 'getAttendanceRecordsForCoordinator':
     case 'getFullUserAttendanceRecords': {
       const target = String(args[0] || 'admin');
       return fetchAttendanceList(db, target, args[1], args[2]);
@@ -816,8 +865,12 @@ export async function handleAsysAction(
     }
 
     // ── 7. PERMISOS LABORALES ───────────────────────────────────────────────
-    case 'getPermissionRequests':
     case 'getPermissionRequestsForCoordinator': {
+      const { data } = await db.from('permisos').select('*').order('created_at', { ascending: false });
+      return (data || []).map(mapPermissionRow);
+    }
+
+    case 'getPermissionRequests': {
       const rawScope = args[0];
       const scopeStr = String(rawScope ?? '').trim().toLowerCase();
       const userId = args[1] ? String(args[1]).trim() : '';
@@ -866,8 +919,15 @@ export async function handleAsysAction(
     }
 
     // ── 8. HORAS TRABAJADAS E INFORMES ──────────────────────────────────────
-    case 'calculateHoursWorkedReport':
     case 'calculateHoursWorkedReportForCoordinator': {
+      const hasAreasFirst = Array.isArray(args[0]);
+      const areasFilter = hasAreasFirst ? args[0] : undefined;
+      const startDate = hasAreasFirst ? (args[1] || undefined) : (args[0] || undefined);
+      const endDate = hasAreasFirst ? (args[2] || undefined) : (args[1] || undefined);
+      return computeHoursReport(db, startDate, endDate, areasFilter);
+    }
+
+    case 'calculateHoursWorkedReport': {
       return computeHoursReport(db, args[0], args[1], Array.isArray(args[2]) ? args[2] : undefined);
     }
 
@@ -1071,11 +1131,148 @@ export async function handleAsysAction(
     }
 
     case 'resolveManualCheckRequest': {
+      const solicitudId = String(args[0] || '').trim();
+      const decision = String(args[1] || 'Aprobada').trim();
+      const { data: reqRow } = await db
+        .from('solicitudes_manuales')
+        .select('*')
+        .eq('solicitud_id', solicitudId)
+        .maybeSingle();
+
       const { error } = await db
         .from('solicitudes_manuales')
-        .update({ estado: String(args[1]), admin_resolutor: sessionContext.email || 'Admin' })
-        .eq('solicitud_id', String(args[0]));
-      return { success: !error, message: error?.message || 'Solicitud resuelta' };
+        .update({ estado: decision, admin_resolutor: sessionContext.email || 'Admin' })
+        .eq('solicitud_id', solicitudId);
+      if (error) {
+        return { success: false, message: error.message };
+      }
+
+      // Al aprobar, insertar el registro oficial en asistencias
+      if (decision.toLowerCase().startsWith('aprobad') && reqRow) {
+        await db.from('asistencias').insert({
+          id_usuario: reqRow.usuario_id || reqRow.nombre_usuario || 'manual',
+          nombre_completo: reqRow.nombre_usuario || reqRow.usuario_id || 'Usuario',
+          turno: reqRow.turno || 'Mañana',
+          institucion: reqRow.institucion || 'Sede Central',
+          tipo: reqRow.tipo || 'Entrada',
+          estado: 'Registro Manual',
+          distancia: 0,
+          notas: `Aprobado desde solicitud ${solicitudId} por ${sessionContext.email || 'Administración'}`,
+          timestamp: reqRow.fecha_solicitud || new Date().toISOString(),
+        });
+      }
+
+      return {
+        success: true,
+        message:
+          decision.toLowerCase().startsWith('aprobad')
+            ? 'Solicitud aprobada y asistencia registrada en la bitácora.'
+            : 'Solicitud rechazada correctamente.',
+      };
+    }
+
+    case 'saveTipoAmonestacion': {
+      const t = args[0] || body;
+      const tipoId = t.tipoId || t.tipo_id || `TIPO-${Date.now()}`;
+      const payload = {
+        tipo_id: tipoId,
+        nombre: String(t.nombre || '').trim(),
+        descripcion: String(t.descripcion || '').trim(),
+        gravedad: String(t.gravedad || 'Leve').trim(),
+        auto_activar: Boolean(t.autoActivar ?? t.auto_activar),
+        condicion_auto: String(t.condicionAuto || t.condicion_auto || '').trim(),
+        estado: String(t.estado || 'Activo').trim(),
+        creado_por: sessionContext.email || 'Admin',
+      };
+      if (!payload.nombre) return { success: false, message: 'El nombre del tipo es obligatorio.' };
+      const { error } = await db.from('tipos_amonestacion').upsert(payload, { onConflict: 'tipo_id' });
+      return { success: !error, message: error?.message || 'Tipo de amonestación guardado.' };
+    }
+
+    case 'deleteTipoAmonestacion': {
+      const tipoId = String(args[0] || '').trim();
+      const { error } = await db.from('tipos_amonestacion').delete().eq('tipo_id', tipoId);
+      return { success: !error, message: error?.message || 'Tipo de amonestación eliminado.' };
+    }
+
+    case 'solicitarAnulacionAmonestacion': {
+      const amId = String(args[0] || '').trim();
+      const { error } = await db
+        .from('amonestaciones')
+        .update({ estado: 'Pendiente Anulación' })
+        .eq('amonestacion_id', amId);
+      return { success: !error, message: error?.message || 'Solicitud de anulación enviada.' };
+    }
+
+    case 'resolverAnulacion': {
+      const amId = String(args[0] || '').trim();
+      const decision = String(args[1] || 'Aprobada').toLowerCase();
+      const nextEstado = decision.includes('apro') ? 'Anulada' : 'Activa';
+      const { error } = await db
+        .from('amonestaciones')
+        .update({ estado: nextEstado })
+        .eq('amonestacion_id', amId);
+      return { success: !error, message: error?.message || `Anulación resuelta (${nextEstado}).` };
+    }
+
+    case 'acceptRequest':
+    case 'approveSubstitutionByTitular': {
+      const subId = String(args[0] || '').trim();
+      const nextEstado = action === 'approveSubstitutionByTitular' ? 'Aprobada' : 'Pendiente Aprobación Titular';
+      const { error } = await db
+        .from('suplencias')
+        .update({ estado: nextEstado })
+        .eq('suplencia_id', subId);
+      return { success: !error, message: error?.message || 'Suplencia actualizada correctamente.' };
+    }
+
+    case 'uploadProfilePhoto': {
+      const uid = String(args[0] || sessionContext.user?.id || '').trim();
+      const dataUrl = String(args[1] || body?.foto || '').trim();
+      if (!uid || !dataUrl) return { success: false, message: 'Datos de fotografía incompletos.' };
+      const aliases = await resolveUserIdentifiers(db, uid);
+      const safe = (aliases[0] || uid).replace(/["\\]/g, '');
+      const { error } = await db
+        .from('usuarios')
+        .update({ foto_url: dataUrl })
+        .or(`user_id.eq."${safe}",id_user.eq."${safe}",usuario.eq."${safe}",email.eq."${safe}"`);
+      return { success: !error, message: error?.message || 'Foto de perfil actualizada.', url: dataUrl };
+    }
+
+    case 'updateUser': {
+      const u = args[0] || body;
+      const uid = String(u.userId || u.id || '').trim();
+      if (!uid) return { success: false, message: 'ID de usuario requerido.' };
+      const safe = uid.replace(/["\\]/g, '');
+      const patch: Record<string, any> = {};
+      if (u.name) {
+        patch.nombre = u.name;
+        patch.nombre_apellido = u.name;
+      }
+      if (u.cedula !== undefined) patch.cedula = u.cedula;
+      if (u.turno !== undefined) patch.turno = u.turno;
+      if (u.institucion !== undefined) patch.institucion = u.institucion;
+      if (u.telefono !== undefined) patch.telefono = u.telefono;
+      if (u.direccion !== undefined) patch.direccion = u.direccion;
+      if (u.estado !== undefined) patch.estado = u.estado;
+      if (u.subRol !== undefined) patch.sub_rol = u.subRol;
+      if (u.areas !== undefined) patch.areas_ids = Array.isArray(u.areas) ? u.areas : parseAreasArray(u.areas);
+      const { error } = await db
+        .from('usuarios')
+        .update(patch)
+        .or(`user_id.eq."${safe}",id_user.eq."${safe}",usuario.eq."${safe}",email.eq."${safe}"`);
+      return { success: !error, message: error?.message || 'Usuario actualizado en ASYS.' };
+    }
+
+    case 'deleteUser': {
+      const uid = String(args[0] || '').trim();
+      if (!uid) return { success: false, message: 'ID de usuario requerido.' };
+      const safe = uid.replace(/["\\]/g, '');
+      const { error } = await db
+        .from('usuarios')
+        .update({ estado: 'Inactivo' })
+        .or(`user_id.eq."${safe}",id_user.eq."${safe}",usuario.eq."${safe}",email.eq."${safe}"`);
+      return { success: !error, message: error?.message || 'Usuario desactivado correctamente.' };
     }
 
     case 'getTiposAmonestacion': {
@@ -1130,17 +1327,36 @@ export async function handleAsysAction(
     }
 
     case 'getCompanyConfig': {
+      let lat = 10.507816;
+      let lng = -66.9135998;
+      let radius = 2000;
+      try {
+        const { data: cfg } = await db.from('config_horarios').select('clave, valor');
+        for (const row of cfg || []) {
+          if (row.clave === 'GPS_LATITUD' && !isNaN(Number(row.valor))) lat = Number(row.valor);
+          if (row.clave === 'GPS_LONGITUD' && !isNaN(Number(row.valor))) lng = Number(row.valor);
+          if (row.clave === 'GPS_RADIO_METROS' && !isNaN(Number(row.valor))) radius = Number(row.valor);
+        }
+      } catch {}
       return {
         companyName: 'MINVH / CONSTRUCTORA DEL ALBA BOLIVARIANA C.A.',
-        maxDistanceMeters: 1000,
-        allowedCoordinates: [{ lat: 10.5079458, lng: -66.9158609, radius: 1000 }],
+        maxDistanceMeters: radius,
+        allowedCoordinates: [{ lat, lng, radius }],
       };
     }
 
     case 'getCoordDashboardStats': {
-      const users = await fetchUsersList(db, isSuperAdminCaller);
+      const [users, permPendRes, subPendRes] = await Promise.all([
+        fetchUsersList(db, isSuperAdminCaller),
+        db.from('permisos').select('*', { count: 'exact', head: true }).eq('estado', 'Pendiente'),
+        db.from('suplencias').select('*', { count: 'exact', head: true }).eq('estado', 'Pendiente'),
+      ]);
       const stats = await computeAdminStats(db, users);
-      return { ...stats, pendingPerms: 0, pendingSubs: 0 };
+      return {
+        ...stats,
+        pendingPerms: permPendRes.count || 0,
+        pendingSubs: subPendRes.count || 0,
+      };
     }
 
     case 'getDeleteRequests':

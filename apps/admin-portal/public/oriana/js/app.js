@@ -266,13 +266,14 @@ window.confirmarIngresoOriana = function() {
       gRules = accessConfig.rules;
       gSuperRules = accessConfig.superRules;
       
-      // Nexus Single Sign-On (SSO) Automático
+      // Nexus Single Sign-On (SSO) Automático — ingreso directo con rol oficial Nexus
       try {
         const ssoRes = await fetch('/api/auth/me?t=' + Date.now());
         const ssoData = await ssoRes.json();
         if (ssoData && ssoData.authenticated && ssoData.user) {
-          console.log('[Oriana] Nexus SSO Sesión activa detectada:', ssoData.user.email);
-          window.mostrarTarjetaIngresoOriana(ssoData.user);
+          console.log('[Oriana] Nexus SSO Sesión activa detectada:', ssoData.user.email, ssoData.user.role);
+          window._ssoUserTemp = ssoData.user;
+          window.confirmarIngresoOriana();
           return;
         }
       } catch (ssoErr) {

@@ -110,8 +110,8 @@ export async function getUserRbacContext(
     roleNames = [];
   }
 
-  // Fallback legacy si aún no tiene user_roles asignado
-  if (roleNames.length === 0 && email) {
+  // Enriquecimiento y fallback desde tabla legacy `usuarios` (captura sub_rol Coordinador/Coordinador General incluso si user_roles tiene rol legacy)
+  if (email) {
     try {
       const handle = email.split('@')[0];
       const safeEmail = email.replace(/["\\,]/g, '');
@@ -130,13 +130,16 @@ export async function getUserRbacContext(
         const legRol = String(leg.rol || '').toLowerCase();
         const legSub = String(leg.sub_rol || '').toLowerCase();
         const combined = `${legRol} ${legSub}`;
-        if (combined.includes('fundador')) roleNames.push('fundador_dev');
-        else if (combined.includes('superadmin')) roleNames.push('superadmin');
-        else if (combined.includes('coordinador general')) roleNames.push('coordinador_general');
-        else if (combined.includes('admin')) roleNames.push('admin');
-        else if (combined.includes('coordinador')) roleNames.push('coordinador');
-        else if (combined.includes('supervisor')) roleNames.push('supervisor');
-        else roleNames.push('analista_operador');
+        const addIfMissing = (r: string) => {
+          if (!roleNames.includes(r)) roleNames.push(r);
+        };
+        if (combined.includes('fundador')) addIfMissing('fundador_dev');
+        else if (combined.includes('superadmin')) addIfMissing('superadmin');
+        else if (combined.includes('coordinador general')) addIfMissing('coordinador_general');
+        else if (combined.includes('admin')) addIfMissing('admin');
+        else if (combined.includes('coordinador')) addIfMissing('coordinador');
+        else if (combined.includes('supervisor')) addIfMissing('supervisor');
+        else if (roleNames.length === 0) addIfMissing('analista_operador');
       }
     } catch {}
   }

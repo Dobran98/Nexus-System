@@ -20,8 +20,14 @@ function formatDateDDMMYYYY(dateStr: string): string {
   return dateStr;
 }
 
-export async function handleOrianaAction(action: string, args: any[] = [], body: any = {}): Promise<any> {
-  if (!supabaseOriana) throw new Error('Base de datos Supabase no disponible');
+export async function handleOrianaAction(
+  action: string,
+  args: any[] = [],
+  body: any = {},
+  dbClient?: any
+): Promise<any> {
+  const db = dbClient || supabaseOriana;
+  if (!db) throw new Error('Base de datos Supabase no disponible');
 
   switch (action) {
     // ── 1. VALIDAR USUARIO ───────────────────────────────────────────────────
@@ -37,7 +43,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
       const cIn = String(c).trim();
       const cInHash = hashSHA256(cIn);
 
-      const { data, error } = await supabaseOriana
+      const { data, error } = await db
         .from('usuarios')
         .select('*')
         .ilike('usuario', uIn)
@@ -71,7 +77,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
 
     // ── 2. OBTENER ÁREAS ─────────────────────────────────────────────────────
     case 'obtenerAreas': {
-      const { data, error } = await supabaseOriana
+      const { data, error } = await db
         .from('areas_trabajo')
         .select('id_area, nombre_area')
         .order('id_area', { ascending: true });
@@ -85,7 +91,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
 
     // ── 3. OBTENER REGLAS DE ACCESO ──────────────────────────────────────────
     case 'obtenerReglasAcceso': {
-      const { data, error } = await supabaseOriana
+      const { data, error } = await db
         .from('reglas_acceso')
         .select('perfil, modos_permitidos');
 
@@ -116,7 +122,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
 
     // ── 4. OBTENER CONFIGURACIÓN VINCULADA ────────────────────────────────────
     case 'obtenerConfiguracionVinculada': {
-      const { data, error } = await supabaseOriana
+      const { data, error } = await db
         .from('configuracion')
         .select('*');
 
@@ -138,7 +144,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
     // ── 5. OBTENER TODAS LAS VARIABLES ───────────────────────────────────────
     case 'obtenerTodasVariables': {
       const data = await fetchAllRows(() =>
-        supabaseOriana.from('config_variables').select('*').order('id', { ascending: true })
+        db.from('config_variables').select('*').order('id', { ascending: true })
       );
 
       const result: Record<string, any[]> = {};
@@ -162,7 +168,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
 
     // ── 6. OBTENER EMOJIS ────────────────────────────────────────────────────
     case 'obtenerEmojis': {
-      const data = await fetchAllRows(() => supabaseOriana.from('config_emojis').select('*'));
+      const data = await fetchAllRows(() => db.from('config_emojis').select('*'));
       const result = { modos: {} as Record<string, string>, campanas: {} as Record<string, string>, variables: {} as Record<string, string> };
 
       (data || []).forEach((r: any) => {
@@ -181,7 +187,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
 
     // ── 7. OBTENER INDICADORES ───────────────────────────────────────────────
     case 'obtenerIndicadores': {
-      const data = await fetchAllRows(() => supabaseOriana.from('config_indicadores').select('*'));
+      const data = await fetchAllRows(() => db.from('config_indicadores').select('*'));
       return (data || []).map((r: any) => ({
         indicador: String(r.indicador || '').trim(),
         modo: String(r.modo || '').trim()
@@ -190,7 +196,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
 
     // ── 8. OBTENER DESTINATARIOS ─────────────────────────────────────────────
     case 'obtenerDestinatarios': {
-      const data = await fetchAllRows(() => supabaseOriana.from('config_destinatarios').select('*'));
+      const data = await fetchAllRows(() => db.from('config_destinatarios').select('*'));
       return (data || []).map((r: any) => ({
         chatId: String(r.chat_id || '').trim(),
         frecuencia: String(r.frecuencia || 'DIARIO').trim().toUpperCase(),
@@ -200,7 +206,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
 
     // ── 9. OBTENER LISTA USUARIOS ────────────────────────────────────────────
     case 'obtenerListaUsuarios': {
-      const { data, error } = await supabaseOriana
+      const { data, error } = await db
         .from('usuarios')
         .select('usuario, nombre_apellido')
         .order('nombre_apellido', { ascending: true });
@@ -238,7 +244,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
           const fRep = String(d.fechaReporte || '').trim();
           const cCamp = String(d.campana || '').trim();
 
-          const { data: dups } = await supabaseOriana
+          const { data: dups } = await db
             .from('registros')
             .select('id')
             .ilike('usuario_operador', uOp)
@@ -287,13 +293,13 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
         };
       });
 
-      const { error: insertErr } = await supabaseOriana.from('registros').insert(rowsToInsert);
+      const { error: insertErr } = await db.from('registros').insert(rowsToInsert);
       if (insertErr) throw insertErr;
 
       // Notificar a Telegram
       try {
         const uFirst = regs[0].usuario;
-        const { data: uData } = await supabaseOriana
+        const { data: uData } = await db
           .from('usuarios')
           .select('*')
           .ilike('usuario', String(uFirst).trim())
@@ -353,14 +359,14 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
         return { success: false, message: 'Rango de fechas requerido' };
       }
 
-      const varDefs = await fetchAllRows(() => supabaseOriana.from('config_variables').select('variable, etiqueta'));
+      const varDefs = await fetchAllRows(() => db.from('config_variables').select('variable, etiqueta'));
       const labelMap: Record<string, string> = {};
       (varDefs || []).forEach((v: any) => {
         labelMap[v.variable] = v.etiqueta || v.variable;
       });
 
       const data = await fetchAllRows(() => {
-        let q = supabaseOriana
+        let q = db
           .from('registros')
           .select('modo_trabajo, usuario_operador, llamadas_efectivas, llamadas_totales, variables, fecha_reporte')
           .gte('fecha_reporte', f1)
@@ -420,14 +426,14 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
       const tipoTabla = args[7] || '';
       const arrTurnos = Array.isArray(args[8]) ? args[8].map((t: any) => String(t).toUpperCase().trim()) : [];
 
-      const uData = await fetchAllRows(() => supabaseOriana.from('usuarios').select('usuario, turno'));
+      const uData = await fetchAllRows(() => db.from('usuarios').select('usuario, turno'));
       const dictTurnos: Record<string, string> = {};
       (uData || []).forEach((u: any) => {
         dictTurnos[String(u.usuario).toLowerCase().trim()] = String(u.turno || 'MAÑANA').toUpperCase().trim();
       });
 
       const data = await fetchAllRows(() => {
-        let query = supabaseOriana.from('registros').select('*');
+        let query = db.from('registros').select('*');
         if (fd) query = query.eq('fecha_reporte', fd);
         if (arrModos.length > 0) query = query.in('modo_trabajo', arrModos);
         if (arrOps.length > 0) query = query.in('usuario_operador', arrOps);
@@ -498,7 +504,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
       const efVal = (ef !== '' && ef !== null && ef !== undefined) ? Number(ef) : null;
       const incVal = (inc !== '' && inc !== null && inc !== undefined) ? Number(inc) : null;
 
-      const { error: updErr } = await supabaseOriana
+      const { error: updErr } = await db
         .from('registros')
         .update({
           admin_efectivas: efVal,
@@ -508,7 +514,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
 
       if (updErr) throw updErr;
 
-      await supabaseOriana.from('logs_auditoria').insert({
+      await db.from('logs_auditoria').insert({
         usuario: user,
         accion: 'VALIDACIÓN INDIVIDUAL',
         detalle: `Fila ID ${rowId}: Efec=${ef}, Inc=${inc}`,
@@ -530,7 +536,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
           const efVal = (item.efectivas !== '' && item.efectivas !== null && item.efectivas !== undefined) ? Number(item.efectivas) : null;
           const incVal = (item.incidencias !== '' && item.incidencias !== null && item.incidencias !== undefined) ? Number(item.incidencias) : null;
 
-          const { error } = await supabaseOriana
+          const { error } = await db
             .from('registros')
             .update({
               admin_efectivas: efVal,
@@ -542,7 +548,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
         }
       }
 
-      await supabaseOriana.from('logs_auditoria').insert({
+      await db.from('logs_auditoria').insert({
         usuario: user,
         accion: 'VALIDACIÓN MASIVA',
         detalle: `${actualizados} filas actualizadas`,
@@ -567,7 +573,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
         campanasStr = camps.join(', ');
       }
 
-      const { error } = await supabaseOriana.from('configuracion').upsert({
+      const { error } = await db.from('configuracion').upsert({
         modo: String(modo).trim(),
         campanas: campanasStr,
         updated_at: new Date().toISOString()
@@ -585,7 +591,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
       if (!modo) return { success: false, message: 'Modo requerido' };
       const mBusca = String(modo).trim();
 
-      await supabaseOriana.from('config_variables').delete().eq('modo', mBusca);
+      await db.from('config_variables').delete().eq('modo', mBusca);
 
       if (Array.isArray(lista) && lista.length > 0) {
         const rows = lista.map((v: any) => {
@@ -601,7 +607,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
         }).filter((r: any) => r.variable);
 
         if (rows.length > 0) {
-          const { error: insErr } = await supabaseOriana.from('config_variables').insert(rows);
+          const { error: insErr } = await db.from('config_variables').insert(rows);
           if (insErr) throw insErr;
         }
       }
@@ -612,7 +618,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
     // ── 17. GUARDAR ÁREAS ────────────────────────────────────────────────────
     case 'guardarAreas': {
       const lista = args[0] || body?.areas || [];
-      await supabaseOriana.from('areas_trabajo').delete().neq('id_area', 'dummy_never_match');
+      await db.from('areas_trabajo').delete().neq('id_area', 'dummy_never_match');
 
       if (Array.isArray(lista) && lista.length > 0) {
         const rows = lista.map((a: any, idx: number) => ({
@@ -621,7 +627,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
         })).filter((r: any) => r.nombre_area);
 
         if (rows.length > 0) {
-          const { error } = await supabaseOriana.from('areas_trabajo').insert(rows);
+          const { error } = await db.from('areas_trabajo').insert(rows);
           if (error) throw error;
         }
       }
@@ -642,7 +648,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
       });
 
       for (const row of rows) {
-        await supabaseOriana.from('reglas_acceso').upsert(row, { onConflict: 'perfil' });
+        await db.from('reglas_acceso').upsert(row, { onConflict: 'perfil' });
       }
 
       return { success: true, message: 'Reglas de acceso guardadas correctamente.' };
@@ -651,7 +657,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
     // ── 19. GUARDAR EMOJIS ───────────────────────────────────────────────────
     case 'guardarEmojis': {
       const lista = args[0] || body?.lista || [];
-      await supabaseOriana.from('config_emojis').delete().neq('id', 0);
+      await db.from('config_emojis').delete().neq('id', 0);
 
       if (Array.isArray(lista) && lista.length > 0) {
         const rows = lista.map((e: any) => ({
@@ -661,7 +667,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
         })).filter((r: any) => r.nombre && r.emoji);
 
         if (rows.length > 0) {
-          const { error } = await supabaseOriana.from('config_emojis').insert(rows);
+          const { error } = await db.from('config_emojis').insert(rows);
           if (error) throw error;
         }
       }
@@ -672,7 +678,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
     // ── 20. GUARDAR INDICADORES ──────────────────────────────────────────────
     case 'guardarIndicadores': {
       const lista = args[0] || body?.lista || [];
-      await supabaseOriana.from('config_indicadores').delete().neq('id', 0);
+      await db.from('config_indicadores').delete().neq('id', 0);
 
       if (Array.isArray(lista) && lista.length > 0) {
         const rows = lista.map((i: any) => ({
@@ -681,7 +687,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
         })).filter((r: any) => r.indicador && r.modo);
 
         if (rows.length > 0) {
-          const { error } = await supabaseOriana.from('config_indicadores').insert(rows);
+          const { error } = await db.from('config_indicadores').insert(rows);
           if (error) throw error;
         }
       }
@@ -692,7 +698,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
     // ── 21. GUARDAR DESTINATARIOS ────────────────────────────────────────────
     case 'guardarDestinatarios': {
       const lista = args[0] || body?.lista || [];
-      await supabaseOriana.from('config_destinatarios').delete().neq('id', 0);
+      await db.from('config_destinatarios').delete().neq('id', 0);
 
       if (Array.isArray(lista) && lista.length > 0) {
         const rows = lista.map((d: any) => ({
@@ -702,7 +708,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
         })).filter((r: any) => r.chat_id);
 
         if (rows.length > 0) {
-          const { error } = await supabaseOriana.from('config_destinatarios').insert(rows);
+          const { error } = await db.from('config_destinatarios').insert(rows);
           if (error) throw error;
         }
       }
@@ -717,7 +723,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
       const fm = args[2] || body?.fm || 'TODOS';
 
       const data = await fetchAllRows(() => {
-        let q = supabaseOriana.from('registros').select('*');
+        let q = db.from('registros').select('*');
         if (f1) q = q.gte('fecha_reporte', f1);
         if (f2) q = q.lte('fecha_reporte', f2);
         if (fm !== 'TODOS' && fm) q = q.eq('modo_trabajo', fm);
@@ -757,7 +763,7 @@ export async function handleOrianaAction(action: string, args: any[] = [], body:
       const f1 = args[0] || body?.f1 || '';
       const f2 = args[1] || body?.f2 || '';
       const modo = args[2] || body?.modo || '';
-      let query = supabaseOriana.from('registros').select('*').order('fecha_reporte', { ascending: false }).limit(500);
+      let query = db.from('registros').select('*').order('fecha_reporte', { ascending: false }).limit(500);
       if (f1) query = query.gte('fecha_reporte', f1);
       if (f2) query = query.lte('fecha_reporte', f2);
       if (modo && modo !== 'TODOS') query = query.eq('modo_trabajo', modo);
