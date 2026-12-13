@@ -20,8 +20,39 @@ import {
   Download,
   History,
   RotateCcw,
-  Search
+  Search,
+  Eye,
+  EyeOff,
+  Users
 } from 'lucide-react';
+
+const SURVEY_ROLE_OPTIONS = [
+  { key: 'analista_operador', label: 'Analista - Operador' },
+  { key: 'supervisor', label: 'Supervisor' },
+  { key: 'coordinador', label: 'Coordinador' },
+  { key: 'coordinador_general', label: 'Coordinador General' },
+  { key: 'admin', label: 'Admin' },
+  { key: 'superadmin', label: 'Superadmin' },
+  { key: 'fundador_dev', label: 'Fundador Dev' },
+];
+
+function formatAudienceLabel(survey: any): string {
+  const aud = String(survey?.target_audience || 'all').toLowerCase();
+  if (aud === 'roles') {
+    const roles: string[] = Array.isArray(survey?.target_roles) ? survey.target_roles : [];
+    if (roles.length === 0) return 'Todo el personal';
+    const labels = roles.map((k) => SURVEY_ROLE_OPTIONS.find((r) => r.key === k)?.label || k);
+    return labels.length <= 2 ? `Roles: ${labels.join(', ')}` : `Roles: ${labels.slice(0, 2).join(', ')} +${labels.length - 2}`;
+  }
+  if (aud === 'analistas_supervisores') {
+    return 'Roles: Analista - Operador, Supervisor';
+  }
+  if (aud === 'users') {
+    const emails: string[] = Array.isArray(survey?.target_emails) ? survey.target_emails : [];
+    return emails.length === 1 ? `Usuario: ${emails[0]}` : `${emails.length} usuario(s) específico(s)`;
+  }
+  return 'Todo el personal';
+}
 
 interface EncuestasModalProps {
   isOpen: boolean;
@@ -35,7 +66,10 @@ const EMPTY_CREATE_FORM = {
   description: '',
   category: 'Clima Laboral & Puesto',
   expires_days: 7,
+  is_visible: true,
   target_audience: 'all',
+  target_roles: [] as string[],
+  target_emails: [] as string[],
   questions: [
     { id: 'q_1', type: 'rating', title: '¿Cómo evalúa el soporte y acompañamiento en su estación de trabajo?', required: true },
     { id: 'q_2', type: 'choice', title: '¿Las herramientas digitales responden sin demoras?', options: ['Excelente', 'Aceptable', 'Con lentitud ocasional', 'Requiere optimización'], required: true },
@@ -57,6 +91,8 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
   // Constructor unificado (Crear / Editar)
   const [editingSurveyId, setEditingSurveyId] = useState<string | null>(null);
   const [surveyForm, setSurveyForm] = useState<any>(EMPTY_CREATE_FORM);
+  const [directoryUsers, setDirectoryUsers] = useState<Array<{ email: string; full_name: string; role_name: string }>>([]);
+  const [userSearch, setUserSearch] = useState('');
 
   // Filtros del Historial
   const [historyMode, setHistoryMode] = useState<'archive' | 'timeline'>('archive');
@@ -92,8 +128,26 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
     if (isOpen) {
       setFeedback(null);
       loadSurveys();
+      if (canManage && directoryUsers.length === 0) {
+        fetch('/api/admin/users?mode=directory')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (d?.users && Array.isArray(d.users)) {
+              setDirectoryUsers(
+                d.users
+                  .filter((u: any) => u.email)
+                  .map((u: any) => ({
+                    email: String(u.email).toLowerCase(),
+                    full_name: u.full_name || u.email,
+                    role_name: u.role_name || 'Operador',
+                  }))
+              );
+            }
+          })
+          .catch(() => {});
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, canManage]);
 
   const handleSubmitResponse = async (surveyId: string) => {
     try {
@@ -121,7 +175,13 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
 
   const startCreateSurvey = () => {
     setEditingSurveyId(null);
-    setSurveyForm({ ...EMPTY_CREATE_FORM, questions: EMPTY_CREATE_FORM.questions.map((q) => ({ ...q })) });
+    setUserSearch('');
+    setSurveyForm({
+      ...EMPTY_CREATE_FORM,
+      target_roles: [],
+      target_emails: [],
+      questions: EMPTY_CREATE_FORM.questions.map((q) => ({ ...q })),
+    });
     setFeedback(null);
     setActiveTab('create');
   };
@@ -131,12 +191,24 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
       ? Math.max(1, Math.ceil((new Date(survey.expires_at).getTime() - Date.now()) / 86400000))
       : 7;
     setEditingSurveyId(survey.id);
+    setUserSearch('');
+    const rawAud = String(survey.target_audience || 'all').toLowerCase();
+    const normAud = rawAud === 'analistas_supervisores' ? 'roles' : rawAud;
+    const normRoles =
+      Array.isArray(survey.target_roles) && survey.target_roles.length > 0
+        ? [...survey.target_roles]
+        : rawAud === 'analistas_supervisores'
+          ? ['analista_operador', 'supervisor']
+          : [];
     setSurveyForm({
       title: survey.title || '',
       description: survey.description || '',
       category: survey.category || 'Clima Laboral & Puesto',
       expires_days: remainingDays,
-      target_audience: survey.target_audience || 'all',
+      is_visible: survey.is_visible !== false,
+      target_audience: normAud,
+      target_roles: normRoles,
+      target_emails: Array.isArray(survey.target_emails) ? [...survey.target_emails] : [],
       questions: (survey.questions || []).map((q: any) => ({
         ...q,
         options: Array.isArray(q.options) ? [...q.options] : [],
@@ -199,6 +271,38 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
     } catch (err: any) {
       setFeedback({ text: err.message || 'Error de conexión', type: 'error' });
     }
+  };
+
+  const handleToggleVisibility = async (surveyId: string) => {
+    try {
+      const res = await fetch('/api/encuestas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'toggle_visibility', survey_id: surveyId }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setFeedback({ text: data.message, type: 'success' });
+        loadSurveys();
+      } else {
+        setFeedback({ text: data.error || 'No se pudo cambiar la visibilidad', type: 'error' });
+      }
+    } catch (err: any) {
+      setFeedback({ text: err.message || 'Error de conexión', type: 'error' });
+    }
+  };
+
+  const toggleTargetRole = (roleKey: string) => {
+    const current: string[] = Array.isArray(surveyForm.target_roles) ? surveyForm.target_roles : [];
+    const next = current.includes(roleKey) ? current.filter((r) => r !== roleKey) : [...current, roleKey];
+    setSurveyForm({ ...surveyForm, target_roles: next });
+  };
+
+  const toggleTargetEmail = (email: string) => {
+    const norm = email.toLowerCase().trim();
+    const current: string[] = Array.isArray(surveyForm.target_emails) ? surveyForm.target_emails : [];
+    const next = current.includes(norm) ? current.filter((e) => e !== norm) : [...current, norm];
+    setSurveyForm({ ...surveyForm, target_emails: next });
   };
 
   const handleDeleteSurvey = async (survey: any, permanent = false) => {
@@ -419,30 +523,50 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
                               : 'bg-slate-950/40 border-slate-800 hover:border-slate-700 hover:bg-slate-800/30'
                           }`}
                         >
-                          <div className="flex items-start justify-between gap-2 mb-1.5">
+                          <div className="flex items-start justify-between gap-2 mb-1.5 flex-wrap">
                             <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
                               {s.category}
                             </span>
-                            <span
-                              className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
-                                s.status !== 'active'
-                                  ? 'bg-slate-800 text-slate-400 border-slate-700'
-                                  : s.has_responded
-                                  ? 'bg-emerald-950/80 text-emerald-400 border-emerald-800/80'
-                                  : 'bg-amber-950/80 text-amber-300 border-amber-800/80 animate-pulse'
-                              }`}
-                            >
-                              {s.status !== 'active' ? '● CERRADA' : s.has_responded ? '● RESPONDIDA' : '● PENDIENTE'}
-                            </span>
+                            <div className="flex items-center gap-1">
+                              {s.is_visible === false && (
+                                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border bg-purple-950/90 text-purple-300 border-purple-700/80">
+                                  ● OCULTA
+                                </span>
+                              )}
+                              <span
+                                className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                                  s.status !== 'active'
+                                    ? 'bg-slate-800 text-slate-400 border-slate-700'
+                                    : s.has_responded
+                                    ? 'bg-emerald-950/80 text-emerald-400 border-emerald-800/80'
+                                    : 'bg-amber-950/80 text-amber-300 border-amber-800/80 animate-pulse'
+                                }`}
+                              >
+                                {s.status !== 'active' ? '● CERRADA' : s.has_responded ? '● RESPONDIDA' : '● PENDIENTE'}
+                              </span>
+                            </div>
                           </div>
 
                           <h4 className="text-sm font-bold text-white line-clamp-2">{s.title}</h4>
                           <p className="text-xs text-slate-400 line-clamp-2 mt-1">{s.description}</p>
+                          <div className="mt-2 inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-lg bg-slate-900/90 border border-slate-800 text-cyan-300">
+                            <Users className="w-3 h-3 shrink-0" />
+                            <span className="truncate max-w-[220px]">{formatAudienceLabel(s)}</span>
+                          </div>
 
                           <div className="flex items-center justify-between text-[11px] text-slate-500 mt-3 pt-2 border-t border-slate-800/60">
                             <span>{s.questions.length} preguntas · {s.total_responses} resp.</span>
                             {canManage && (
                               <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                                <button
+                                  onClick={() => handleToggleVisibility(s.id)}
+                                  className={`p-1 rounded-lg hover:bg-slate-800 cursor-pointer ${
+                                    s.is_visible === false ? 'text-purple-300' : 'text-emerald-400'
+                                  }`}
+                                  title={s.is_visible === false ? 'Activar / Mostrar a usuarios' : 'Desactivar / Ocultar a usuarios'}
+                                >
+                                  {s.is_visible === false ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                </button>
                                 <button
                                   onClick={() => startEditSurvey(s)}
                                   className="p-1 rounded-lg hover:bg-slate-800 text-sky-400 cursor-pointer"
@@ -490,7 +614,26 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
                           <p className="text-xs text-slate-400 mt-1">{selectedSurvey.description}</p>
                         </div>
                         {canManage && (
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleVisibility(selectedSurvey.id)}
+                              className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1 cursor-pointer ${
+                                selectedSurvey.is_visible === false
+                                  ? 'bg-emerald-950/60 hover:bg-emerald-900/70 border-emerald-700/70 text-emerald-300'
+                                  : 'bg-purple-950/60 hover:bg-purple-900/70 border-purple-700/70 text-purple-200'
+                              }`}
+                            >
+                              {selectedSurvey.is_visible === false ? (
+                                <>
+                                  <Eye className="w-3.5 h-3.5" /> Mostrar
+                                </>
+                              ) : (
+                                <>
+                                  <EyeOff className="w-3.5 h-3.5" /> Ocultar
+                                </>
+                              )}
+                            </button>
                             <button
                               type="button"
                               onClick={() => startEditSurvey(selectedSurvey)}
@@ -506,6 +649,19 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
                               <Trash2 className="w-3.5 h-3.5" /> Borrar
                             </button>
                           </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-800 text-cyan-300 font-semibold">
+                          <Users className="w-3.5 h-3.5" />
+                          Dirigida a: {formatAudienceLabel(selectedSurvey)}
+                        </span>
+                        {selectedSurvey.is_visible === false && (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-purple-950/70 border border-purple-700/70 text-purple-200 font-semibold">
+                            <EyeOff className="w-3.5 h-3.5" />
+                            Oculta para usuarios (solo gestores la ven)
+                          </span>
                         )}
                       </div>
 
@@ -657,17 +813,30 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
                         <span>Editar</span>
                       </button>
                       {selectedSurvey.status !== 'deleted' && (
-                        <button
-                          onClick={() => handleToggleStatus(selectedSurvey.id)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer ${
-                            selectedSurvey.status === 'active'
-                              ? 'bg-amber-950/40 border-amber-800 text-amber-300 hover:bg-amber-900/40'
-                              : 'bg-emerald-950/40 border-emerald-800 text-emerald-300 hover:bg-emerald-900/40'
-                          }`}
-                        >
-                          {selectedSurvey.status === 'active' ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-                          <span>{selectedSurvey.status === 'active' ? 'Cerrar' : 'Reactivar'}</span>
-                        </button>
+                        <>
+                          <button
+                            onClick={() => handleToggleVisibility(selectedSurvey.id)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer ${
+                              selectedSurvey.is_visible === false
+                                ? 'bg-emerald-950/60 border-emerald-700 text-emerald-300 hover:bg-emerald-900/60'
+                                : 'bg-purple-950/60 border-purple-700 text-purple-200 hover:bg-purple-900/60'
+                            }`}
+                          >
+                            {selectedSurvey.is_visible === false ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                            <span>{selectedSurvey.is_visible === false ? 'Mostrar (Activar)' : 'Ocultar (Desactivar)'}</span>
+                          </button>
+                          <button
+                            onClick={() => handleToggleStatus(selectedSurvey.id)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 border cursor-pointer ${
+                              selectedSurvey.status === 'active'
+                                ? 'bg-amber-950/40 border-amber-800 text-amber-300 hover:bg-amber-900/40'
+                                : 'bg-emerald-950/40 border-emerald-800 text-emerald-300 hover:bg-emerald-900/40'
+                            }`}
+                          >
+                            {selectedSurvey.status === 'active' ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                            <span>{selectedSurvey.status === 'active' ? 'Cerrar' : 'Reabrir'}</span>
+                          </button>
+                        </>
                       )}
                       <button
                         onClick={() => handleDeleteSurvey(selectedSurvey, selectedSurvey.status === 'deleted')}
@@ -701,9 +870,17 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
                       </div>
 
                       <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800">
-                        <span className="text-[10px] font-mono uppercase text-slate-400">Categoría & Autor</span>
-                        <div className="text-sm font-bold text-cyan-300 mt-1">{selectedSurvey.category}</div>
-                        <span className="text-[11px] text-slate-400">{selectedSurvey.created_by_name}</span>
+                        <span className="text-[10px] font-mono uppercase text-slate-400">Visibilidad & Destinatarios</span>
+                        <div className="text-sm font-bold text-cyan-300 mt-1 flex items-center gap-1.5">
+                          {selectedSurvey.is_visible === false ? (
+                            <span className="text-purple-300">Oculta (Desactivada)</span>
+                          ) : (
+                            <span className="text-emerald-300">Visible (Activada)</span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-slate-400 block mt-0.5">
+                          Dirigida a: {formatAudienceLabel(selectedSurvey)}
+                        </span>
                       </div>
                     </div>
 
@@ -875,8 +1052,19 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
                                     : 'bg-slate-800 text-slate-300 border-slate-700'
                                 }`}
                               >
-                                {s.status === 'active' ? 'ACTIVA' : s.status === 'deleted' ? 'ELIMINADA' : 'CERRADA'}
+                                {s.status === 'active' ? 'ABIERTA' : s.status === 'deleted' ? 'ELIMINADA' : 'CERRADA'}
                               </span>
+                              {s.status !== 'deleted' && (
+                                <span
+                                  className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                                    s.is_visible === false
+                                      ? 'bg-purple-950 text-purple-300 border-purple-700'
+                                      : 'bg-cyan-950 text-cyan-300 border-cyan-800'
+                                  }`}
+                                >
+                                  {s.is_visible === false ? 'OCULTA' : 'VISIBLE'}
+                                </span>
+                              )}
                               <span className="text-[11px] text-cyan-400 font-mono">{s.category}</span>
                               <span className="text-[11px] text-slate-500">
                                 Creada: {new Date(s.created_at).toLocaleDateString('es-VE')}
@@ -884,12 +1072,25 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
                             </div>
                             <h4 className="text-sm font-bold text-white">{s.title}</h4>
                             <p className="text-[11px] text-slate-400">
-                              Autor: {s.created_by_name} · {s.questions.length} preguntas ·{' '}
+                              Autor: {s.created_by_name} · Dirigida a: <strong className="text-cyan-300">{formatAudienceLabel(s)}</strong> · {s.questions.length} preguntas ·{' '}
                               <strong className="text-emerald-300">{s.total_responses} respuestas</strong>
                             </p>
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            {s.status !== 'deleted' && (
+                              <button
+                                onClick={() => handleToggleVisibility(s.id)}
+                                className={`px-2.5 py-1.5 rounded-xl border font-semibold flex items-center gap-1 cursor-pointer ${
+                                  s.is_visible === false
+                                    ? 'bg-emerald-950/60 hover:bg-emerald-900/70 border-emerald-700 text-emerald-300'
+                                    : 'bg-purple-950/60 hover:bg-purple-900/70 border-purple-700 text-purple-200'
+                                }`}
+                              >
+                                {s.is_visible === false ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                                {s.is_visible === false ? 'Mostrar' : 'Ocultar'}
+                              </button>
+                            )}
                             <button
                               onClick={() => handleDownloadCsv(s.id)}
                               className="px-2.5 py-1.5 rounded-xl bg-emerald-700/80 hover:bg-emerald-600 text-white font-bold flex items-center gap-1 cursor-pointer"
@@ -1041,6 +1242,158 @@ export function EncuestasModal({ isOpen, onClose, canManage = false }: Encuestas
                     placeholder="Explique el objetivo del sondeo..."
                     className="w-full p-3 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500"
                   />
+                </div>
+
+                {/* Visibilidad y Segmentación de Destinatarios */}
+                <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
+                        {surveyForm.is_visible ? <Eye className="w-4 h-4 text-emerald-400" /> : <EyeOff className="w-4 h-4 text-purple-400" />}
+                        Visibilidad para el personal
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        Controla si los destinatarios ven la encuesta ahora mismo o queda oculta hasta que decidas mostrarla.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSurveyForm({ ...surveyForm, is_visible: !surveyForm.is_visible })}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center gap-2 transition-all cursor-pointer ${
+                        surveyForm.is_visible
+                          ? 'bg-emerald-950/70 border-emerald-600/80 text-emerald-300'
+                          : 'bg-purple-950/70 border-purple-600/80 text-purple-200'
+                      }`}
+                    >
+                      {surveyForm.is_visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                      <span>{surveyForm.is_visible ? 'Visible (Activada)' : 'Oculta (Desactivada)'}</span>
+                    </button>
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-800/80 space-y-3">
+                    <label className="block text-xs font-bold text-slate-200 uppercase tracking-wider">
+                      ¿A quién va dirigida esta encuesta?
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { key: 'all', label: 'Todo el personal' },
+                        { key: 'roles', label: 'Roles específicos' },
+                        { key: 'users', label: 'Usuarios específicos' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setSurveyForm({ ...surveyForm, target_audience: opt.key })}
+                          className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                            surveyForm.target_audience === opt.key
+                              ? 'bg-cyan-600/20 border-cyan-500 text-cyan-200'
+                              : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {surveyForm.target_audience === 'roles' && (
+                      <div className="space-y-2 pt-1">
+                        <p className="text-[11px] text-slate-400">
+                          Selecciona los roles que podrán ver y responder esta encuesta:
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {SURVEY_ROLE_OPTIONS.map((role) => {
+                            const active = (surveyForm.target_roles || []).includes(role.key);
+                            return (
+                              <button
+                                key={role.key}
+                                type="button"
+                                onClick={() => toggleTargetRole(role.key)}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                                  active
+                                    ? 'bg-blue-600 border-blue-500 text-white shadow-sm'
+                                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                                }`}
+                              >
+                                {active ? '✓ ' : ''}
+                                {role.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {surveyForm.target_audience === 'users' && (
+                      <div className="space-y-2 pt-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11px] text-slate-400">
+                            Seleccionados: <strong className="text-cyan-300">{(surveyForm.target_emails || []).length}</strong> usuario(s)
+                          </p>
+                          <input
+                            type="text"
+                            value={userSearch}
+                            onChange={(e) => setUserSearch(e.target.value)}
+                            placeholder="Filtrar nombre o correo..."
+                            className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-white w-52"
+                          />
+                        </div>
+
+                        {(surveyForm.target_emails || []).length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {(surveyForm.target_emails || []).map((em: string) => (
+                              <span
+                                key={em}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-cyan-950 border border-cyan-700/70 text-[11px] text-cyan-200"
+                              >
+                                {em}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleTargetEmail(em)}
+                                  className="hover:text-rose-300 cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="max-h-40 overflow-y-auto rounded-xl bg-slate-900 border border-slate-800 divide-y divide-slate-800/70">
+                          {directoryUsers
+                            .filter((u) => {
+                              const q = userSearch.trim().toLowerCase();
+                              if (!q) return true;
+                              return (
+                                u.full_name.toLowerCase().includes(q) ||
+                                u.email.toLowerCase().includes(q) ||
+                                u.role_name.toLowerCase().includes(q)
+                              );
+                            })
+                            .map((u) => {
+                              const checked = (surveyForm.target_emails || []).includes(u.email);
+                              return (
+                                <label
+                                  key={u.email}
+                                  className="flex items-center justify-between px-3 py-2 text-xs hover:bg-slate-800/50 cursor-pointer"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleTargetEmail(u.email)}
+                                      className="rounded border-slate-600"
+                                    />
+                                    <span className="text-slate-200 font-medium truncate">{u.full_name}</span>
+                                    <span className="text-[11px] text-slate-500 truncate">({u.email})</span>
+                                  </div>
+                                  <span className="text-[10px] font-mono text-slate-400 shrink-0 ml-2">{u.role_name}</span>
+                                </label>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <div className="space-y-3 pt-2">

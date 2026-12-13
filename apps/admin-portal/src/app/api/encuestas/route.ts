@@ -18,6 +18,9 @@ interface SurveyRow {
   description: string;
   category: string;
   target_audience: string;
+  target_roles?: string[];
+  target_emails?: string[];
+  is_visible?: boolean;
   status: 'active' | 'closed' | 'deleted';
   created_by_email: string;
   created_by_name: string;
@@ -27,6 +30,66 @@ interface SurveyRow {
   deleted_at?: string | null;
   deleted_by?: string | null;
   questions: Question[];
+}
+
+function isUserTargetedBySurvey(
+  s: SurveyRow,
+  rbac: Awaited<ReturnType<typeof getUserRbacContext>>,
+  userEmail: string
+): boolean {
+  const audience = String(s.target_audience || 'all').toLowerCase().trim();
+  if (!audience || audience === 'all') return true;
+
+  if (audience === 'analistas_supervisores') {
+    return rbac.normalizedRoles.some((rk) => rk === 'analista_operador' || rk === 'supervisor');
+  }
+
+  if (audience === 'roles') {
+    const roles = Array.isArray(s.target_roles) ? s.target_roles.map((r) => String(r).toLowerCase().trim()) : [];
+    if (roles.length === 0) return true;
+    return rbac.normalizedRoles.some((rk) => roles.includes(rk));
+  }
+
+  if (audience === 'users') {
+    const emails = Array.isArray(s.target_emails)
+      ? s.target_emails.map((e) => String(e).toLowerCase().trim()).filter(Boolean)
+      : [];
+    if (emails.length === 0) return false;
+    return emails.includes(userEmail.toLowerCase().trim());
+  }
+
+  return true;
+}
+
+function normalizeAudiencePayload(body: any, fallback?: SurveyRow) {
+  const rawAud = String(body.target_audience ?? fallback?.target_audience ?? 'all').toLowerCase().trim();
+  const target_audience = ['all', 'roles', 'users'].includes(rawAud)
+    ? rawAud
+    : rawAud === 'analistas_supervisores'
+      ? 'roles'
+      : 'all';
+
+  let target_roles: string[] = Array.isArray(body.target_roles)
+    ? Array.from(new Set(body.target_roles.map((r: any) => String(r).toLowerCase().trim()).filter(Boolean)))
+    : Array.isArray(fallback?.target_roles)
+      ? fallback!.target_roles!
+      : [];
+
+  if (rawAud === 'analistas_supervisores' && target_roles.length === 0) {
+    target_roles = ['analista_operador', 'supervisor'];
+  }
+
+  const target_emails: string[] = Array.isArray(body.target_emails)
+    ? Array.from(new Set(body.target_emails.map((e: any) => String(e).toLowerCase().trim()).filter(Boolean)))
+    : Array.isArray(fallback?.target_emails)
+      ? fallback!.target_emails!
+      : [];
+
+  return {
+    target_audience,
+    target_roles: target_audience === 'roles' ? target_roles : [],
+    target_emails: target_audience === 'users' ? target_emails : [],
+  };
 }
 
 interface ResponseRow {
@@ -112,7 +175,10 @@ function enrichSurvey(s: SurveyRow, allResponses: ResponseRow[], callerEmail: st
     title: s.title,
     description: s.description,
     category: s.category,
-    target_audience: s.target_audience,
+    target_audience: s.target_audience || 'all',
+    target_roles: Array.isArray(s.target_roles) ? s.target_roles : [],
+    target_emails: Array.isArray(s.target_emails) ? s.target_emails : [],
+    is_visible: s.is_visible !== false,
     status: s.status,
     created_by_email: s.created_by_email,
     created_by_name: s.created_by_name,
@@ -175,6 +241,7 @@ async function getCallerIdentity(req?: NextRequest) {
     supabase,
     db,
     user,
+    rbac,
     email,
     userName: profile?.full_name || email.split('@')[0],
     userRole: resolveUserRoleLabel(rbac),
@@ -250,8 +317,16 @@ export async function GET(req: NextRequest) {
     const responsesList: ResponseRow[] = allResponses || [];
 
     const visibleSurveys = surveysList
-      .filter((s) => s.status !== 'deleted')
-      .map((s) => enrichSurvey(s, responsesList, ctx.email, ctx.canManage));
+      .filter((s) => {
+        if (s.status === 'deleted') return false;
+        if (ctx.canManage) return true;
+        if (s.is_visible === false) return false;
+        return isUserTargetedBySurvey(s, ctx.rbac, ctx.email);
+      })
+      .map((s) => ({
+        ...enrichSurvey(s, responsesList, ctx.email, ctx.canManage),
+        is_targeted_to_me: isUserTargetedBySurvey(s, ctx.rbac, ctx.email),
+      }));
 
     let historySurveys: any[] = [];
     let historyEvents: any[] = [];
@@ -271,7 +346,9 @@ export async function GET(req: NextRequest) {
       history_surveys: historySurveys,
       history_events: historyEvents,
       can_manage: ctx.canManage,
-      pending_count: visibleSurveys.filter((s) => s.status === 'active' && !s.has_responded).length,
+      pending_count: visibleSurveys.filter(
+        (s) => s.is_visible && s.status === 'active' && !s.has_responded && s.is_targeted_to_me
+      ).length,
     });
   } catch (error: any) {
     console.error('Error in GET /api/encuestas:', error);
@@ -300,6 +377,12 @@ export async function POST(req: NextRequest) {
         .maybeSingle();
       if (!survey || survey.status === 'deleted') {
         return NextResponse.json({ error: 'Encuesta no encontrada' }, { status: 404 });
+      }
+      if (survey.is_visible === false && !ctx.canManage) {
+        return NextResponse.json({ error: 'Esta encuesta se encuentra oculta temporalmente.' }, { status: 400 });
+      }
+      if (!ctx.canManage && !isUserTargetedBySurvey(survey, ctx.rbac, ctx.email)) {
+        return NextResponse.json({ error: 'Esta encuesta no está dirigida a tu perfil.' }, { status: 403 });
       }
       if (survey.status !== 'active') {
         return NextResponse.json({ error: 'Esta encuesta ya no se encuentra activa' }, { status: 400 });
@@ -350,9 +433,17 @@ export async function POST(req: NextRequest) {
       if (!ctx.canManage) {
         return NextResponse.json({ error: 'Se requieren privilegios administrativos para crear encuestas.' }, { status: 403 });
       }
-      const { title, description = '', category = 'General', questions, expires_days = 7, target_audience = 'all' } = body;
+      const { title, description = '', category = 'General', questions, expires_days = 7, is_visible = true } = body;
       if (!title || !Array.isArray(questions) || questions.length === 0) {
         return NextResponse.json({ error: 'Título y al menos una pregunta son obligatorios' }, { status: 400 });
+      }
+
+      const audienceCfg = normalizeAudiencePayload(body);
+      if (audienceCfg.target_audience === 'roles' && audienceCfg.target_roles.length === 0) {
+        return NextResponse.json({ error: 'Selecciona al menos un rol destinatario.' }, { status: 400 });
+      }
+      if (audienceCfg.target_audience === 'users' && audienceCfg.target_emails.length === 0) {
+        return NextResponse.json({ error: 'Selecciona al menos un usuario destinatario.' }, { status: 400 });
       }
 
       const cleanQuestions = questions.map((q: any, idx: number) => ({
@@ -363,12 +454,16 @@ export async function POST(req: NextRequest) {
         required: q.required ?? true,
       }));
 
+      const visibleFlag = Boolean(is_visible);
       const newSurvey = {
         id: 'survey-' + Date.now(),
         title: String(title).trim(),
         description: String(description).trim(),
         category,
-        target_audience,
+        target_audience: audienceCfg.target_audience,
+        target_roles: audienceCfg.target_roles,
+        target_emails: audienceCfg.target_emails,
+        is_visible: visibleFlag,
         status: 'active',
         created_by_email: ctx.email,
         created_by_name: `${ctx.userName} (${ctx.userRole})`,
@@ -381,33 +476,91 @@ export async function POST(req: NextRequest) {
       const { error: insErr } = await (ctx.db.from('nexus_encuestas') as any).insert(newSurvey);
       if (insErr) throw insErr;
 
+      const audienceDetail =
+        audienceCfg.target_audience === 'all'
+          ? 'Todo el personal'
+          : audienceCfg.target_audience === 'roles'
+            ? `Roles: ${audienceCfg.target_roles.join(', ')}`
+            : `Usuarios: ${audienceCfg.target_emails.length} destinatario(s)`;
+
       await logHistoryEvent(ctx.db, {
         survey_id: newSurvey.id,
         survey_title: newSurvey.title,
         evento: 'created',
         actor_email: ctx.email,
         actor_name: ctx.userName,
-        detalle: `Sondeo creado (${cleanQuestions.length} preguntas, vigencia ${expires_days} días)`,
+        detalle: `Sondeo creado (${cleanQuestions.length} preguntas, ${visibleFlag ? 'Visible' : 'Oculta'}, ${audienceDetail})`,
         snapshot: newSurvey,
       });
 
-      try {
-        await (ctx.db.from('nexus_notificaciones') as any).insert({
-          user_id: null,
-          user_email: 'global@impress.com',
-          titulo: `Nueva Encuesta: ${newSurvey.title}`,
-          descripcion: `Se ha publicado un nuevo sondeo institucional por ${ctx.userName}.`,
-          modulo: 'encuestas',
-          tipo: 'aviso',
-          prioridad: 'media',
-          estado: 'pendiente',
-        });
-      } catch {}
+      if (visibleFlag) {
+        try {
+          if (audienceCfg.target_audience === 'users' && audienceCfg.target_emails.length > 0) {
+            await (ctx.db.from('nexus_notificaciones') as any).insert(
+              audienceCfg.target_emails.map((em) => ({
+                user_id: null,
+                user_email: em,
+                titulo: `Nueva Encuesta: ${newSurvey.title}`,
+                descripcion: `Tienes una encuesta dirigida a ti publicada por ${ctx.userName}.`,
+                modulo: 'encuestas',
+                tipo: 'aviso',
+                prioridad: 'media',
+                estado: 'pendiente',
+              }))
+            );
+          } else if (audienceCfg.target_audience === 'all') {
+            await (ctx.db.from('nexus_notificaciones') as any).insert({
+              user_id: null,
+              user_email: 'global@impress.com',
+              titulo: `Nueva Encuesta: ${newSurvey.title}`,
+              descripcion: `Se ha publicado un nuevo sondeo institucional por ${ctx.userName}.`,
+              modulo: 'encuestas',
+              tipo: 'aviso',
+              prioridad: 'media',
+              estado: 'pendiente',
+            });
+          }
+        } catch {}
+      }
 
       return NextResponse.json({
         success: true,
-        message: 'Encuesta creada y publicada exitosamente.',
+        message: visibleFlag
+          ? 'Encuesta creada y publicada exitosamente.'
+          : 'Encuesta guardada en modo OCULTA. Puedes activarla cuando desees mostrarla.',
         survey: newSurvey,
+      });
+    }
+
+    if (action === 'toggle_visibility') {
+      if (!ctx.canManage) return NextResponse.json({ error: 'Acceso denegado' }, { status: 403 });
+      const { survey_id, is_visible } = body;
+      const { data: survey } = await (ctx.db.from('nexus_encuestas') as any).select('*').eq('id', survey_id).maybeSingle();
+      if (!survey) return NextResponse.json({ error: 'Encuesta no encontrada' }, { status: 404 });
+
+      const nextVisible = is_visible !== undefined ? Boolean(is_visible) : survey.is_visible === false;
+      const { error } = await (ctx.db.from('nexus_encuestas') as any)
+        .update({ is_visible: nextVisible, updated_at: new Date().toISOString() })
+        .eq('id', survey_id);
+      if (error) throw error;
+
+      await logHistoryEvent(ctx.db, {
+        survey_id,
+        survey_title: survey.title,
+        evento: nextVisible ? 'shown' : 'hidden',
+        actor_email: ctx.email,
+        actor_name: ctx.userName,
+        detalle: nextVisible
+          ? 'Encuesta activada / visible para los destinatarios configurados'
+          : 'Encuesta ocultada / desactivada para los usuarios',
+      });
+
+      return NextResponse.json({
+        success: true,
+        is_visible: nextVisible,
+        message: nextVisible
+          ? `Encuesta "${survey.title}" ahora está VISIBLE (Activada).`
+          : `Encuesta "${survey.title}" ahora está OCULTA (Desactivada).`,
       });
     }
 
@@ -478,13 +631,21 @@ export async function PATCH(req: NextRequest) {
     if (!ctx.canManage) return NextResponse.json({ error: 'Acceso denegado' }, { status: 403 });
 
     const body = await req.json().catch(() => ({}));
-    const { survey_id, title, description, category, target_audience, expires_days, status, questions } = body;
+    const { survey_id, title, description, category, expires_days, status, is_visible, questions } = body;
     if (!survey_id || !title || !Array.isArray(questions) || questions.length === 0) {
       return NextResponse.json({ error: 'survey_id, título y preguntas son requeridos' }, { status: 400 });
     }
 
     const { data: existing } = await (ctx.db.from('nexus_encuestas') as any).select('*').eq('id', survey_id).maybeSingle();
     if (!existing) return NextResponse.json({ error: 'Encuesta no encontrada' }, { status: 404 });
+
+    const audienceCfg = normalizeAudiencePayload(body, existing);
+    if (audienceCfg.target_audience === 'roles' && audienceCfg.target_roles.length === 0) {
+      return NextResponse.json({ error: 'Selecciona al menos un rol destinatario.' }, { status: 400 });
+    }
+    if (audienceCfg.target_audience === 'users' && audienceCfg.target_emails.length === 0) {
+      return NextResponse.json({ error: 'Selecciona al menos un usuario destinatario.' }, { status: 400 });
+    }
 
     const cleanQuestions = questions.map((q: any, idx: number) => ({
       id: q.id || `q_${Date.now()}_${idx + 1}`,
@@ -498,7 +659,10 @@ export async function PATCH(req: NextRequest) {
       title: String(title).trim(),
       description: String(description || '').trim(),
       category: category || existing.category,
-      target_audience: target_audience || existing.target_audience,
+      target_audience: audienceCfg.target_audience,
+      target_roles: audienceCfg.target_roles,
+      target_emails: audienceCfg.target_emails,
+      is_visible: is_visible !== undefined ? Boolean(is_visible) : existing.is_visible !== false,
       status: status && ['active', 'closed'].includes(status) ? status : existing.status,
       questions: cleanQuestions,
       updated_at: new Date().toISOString(),
