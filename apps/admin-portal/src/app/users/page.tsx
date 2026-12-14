@@ -1547,11 +1547,12 @@ export default function UsersManagementPage() {
                     onChange={(e) => setCreateForm({ ...createForm, turno: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                   >
-                    <option value="Mañana">Mañana</option>
+                    <option value="Mañana">Diurno / Mañana (Salida 4:00 PM)</option>
+                    <option value="Diurno">Diurno (Salida 4:00 PM)</option>
                     <option value="Tarde">Tarde</option>
                     <option value="Noche">Noche</option>
-                    <option value="Mixto">Mixto</option>
-                    <option value="COMPLETO">Completo</option>
+                    <option value="Mixto">Mixto (Salida 6:00 PM)</option>
+                    <option value="COMPLETO">Tiempo Completo (Salida 6:00 PM)</option>
                   </select>
                 </div>
 
@@ -1758,11 +1759,12 @@ export default function UsersManagementPage() {
                     onChange={(e) => setEditForm({ ...editForm, turno: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                   >
-                    <option value="Mañana">Mañana</option>
+                    <option value="Mañana">Diurno / Mañana (Salida 4:00 PM)</option>
+                    <option value="Diurno">Diurno (Salida 4:00 PM)</option>
                     <option value="Tarde">Tarde</option>
                     <option value="Noche">Noche</option>
-                    <option value="Mixto">Mixto</option>
-                    <option value="COMPLETO">Completo</option>
+                    <option value="Mixto">Mixto (Salida 6:00 PM)</option>
+                    <option value="COMPLETO">Tiempo Completo (Salida 6:00 PM)</option>
                   </select>
                 </div>
 

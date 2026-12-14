@@ -401,7 +401,7 @@ function getDayOfWeekFromYmd(ymd: string): number {
 
 function normalizeShiftLabel(raw: any): string {
   const s = String(raw || '').trim().toLowerCase();
-  if (s.includes('mañ') || s.includes('man')) return 'mañana';
+  if (s.includes('mañ') || s.includes('man') || s.includes('diurn')) return 'mañana';
   if (s.includes('tard')) return 'tarde';
   if (s.includes('mix') || s.includes('comp')) return 'mixto';
   return s;
@@ -1692,11 +1692,12 @@ export async function handleAsysAction(
           });
 
           const shiftNorm = normalizeShiftLabel(turno);
-          let scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_MANANA, 14 * 60);
+          // Horarios oficiales de salida (VET): Diurno/Mañana = 4:00 PM (16:00), Tiempo Completo/Mixto = 6:00 PM (18:00)
+          let scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_MANANA, 16 * 60);
           if (shiftNorm === 'tarde') {
             scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_TARDE, 19 * 60);
           } else if (shiftNorm === 'mixto') {
-            scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_MIXTO, 19 * 60);
+            scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_MIXTO, 18 * 60);
           }
 
           const nowVetMinutes = getVenezuelaNowMinutes(nowIso);
