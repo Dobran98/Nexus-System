@@ -215,16 +215,16 @@ function formatDateYmd(val: any): string {
 }
 
 async function fetchUsersList(db: any, isSuperAdminCaller: boolean) {
-  const { data: users, error } = await db
-    .from('usuarios')
-    .select('*')
-    .order('nombre_apellido', { ascending: true });
+  const [{ data: users, error }, { data: profiles }] = await Promise.all([
+    db.from('usuarios').select('*').order('nombre_apellido', { ascending: true }),
+    db.from('profiles').select('id, is_active, full_name, document_id, phone_number, address, created_at'),
+  ]);
 
   if (error || !users) {
     // Fallback to profiles if usuarios query fails
-    const { data: profiles } = await db.from('profiles').select('*').order('full_name', { ascending: true });
     if (!profiles) return [];
     return profiles
+      .filter((p: any) => p.is_active !== false)
       .filter((p: any) => isSuperAdminCaller || !String(p.full_name || '').toLowerCase().includes('brando'))
       .map((p: any) => ({
         userId: p.id,
@@ -241,15 +241,43 @@ async function fetchUsersList(db: any, isSuperAdminCaller: boolean) {
         turno: 'Mañana',
         telefono: p.phone_number || 'N/A',
         direccion: p.address || 'N/A',
-        estado: p.is_active === false ? 'Inactivo' : 'Activo',
+        estado: 'Activo',
         fechaInclusion: p.created_at ? formatVenezuelaDate(p.created_at) : 'N/A',
         extension: '',
         foto: '',
       }));
   }
 
-  const filtered = isSuperAdminCaller ? users : users.filter((u: any) => !isSuperAdminRow(u));
-  return filtered.map(mapUsuarioToAsysUser);
+  // Paridad estricta 1:1 con Gestión de Usuarios de Nexus (public.profiles):
+  // Ningún usuario eliminado o suspendido en Nexus puede aparecer en nómina ni asistencia.
+  const profilesMap = new Map<string, any>();
+  if (Array.isArray(profiles)) {
+    for (const p of profiles) {
+      if (p?.id) profilesMap.set(String(p.id).toLowerCase(), p);
+    }
+  }
+
+  const filtered = users.filter((u: any) => {
+    if (!isSuperAdminCaller && isSuperAdminRow(u)) return false;
+    if (String(u.estado || 'Activo').toLowerCase() === 'inactivo') return false;
+    if (profilesMap.size > 0) {
+      const uidKey = String(u.user_id || '').trim().toLowerCase();
+      const matchedProfile = uidKey ? profilesMap.get(uidKey) : null;
+      if (!matchedProfile || matchedProfile.is_active === false) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  return filtered.map((u: any) => {
+    const mapped = mapUsuarioToAsysUser(u);
+    // Normalizar cualquier estado legacy que no sea 'Inactivo' a 'Activo'
+    if (String(mapped.estado || '').toLowerCase() !== 'inactivo') {
+      mapped.estado = 'Activo';
+    }
+    return mapped;
+  });
 }
 
 async function resolveUserIdentifiers(db: any, rawUid: string): Promise<string[]> {
