@@ -1,11 +1,12 @@
 import crypto from 'crypto';
 import { supabaseOriana, fetchAllRows } from './oriana-db';
 import {
-  enviarTelegramDirecto,
+  enviarTelegramDirectoDetallado,
   encolarMensajeTelegram,
   construirMensajeTelegram,
   escapeHtml
 } from './oriana-telegram';
+import { recordErrorLog } from './errorLogger';
 
 function hashSHA256(texto: string): string {
   return crypto.createHash('sha256').update(String(texto).trim()).digest('hex');
@@ -297,6 +298,8 @@ export async function handleOrianaAction(
       if (insertErr) throw insertErr;
 
       // Notificar a Telegram
+      let telegramSent = false;
+      let telegramError: string | null = null;
       try {
         const uFirst = regs[0].usuario;
         const { data: uData } = await db
@@ -316,9 +319,9 @@ export async function handleOrianaAction(
         };
 
         const [emojis, varDefsRaw, indicadoresRaw] = await Promise.all([
-          handleOrianaAction('obtenerEmojis'),
-          handleOrianaAction('obtenerTodasVariables'),
-          handleOrianaAction('obtenerIndicadores')
+          handleOrianaAction('obtenerEmojis', [], {}, db),
+          handleOrianaAction('obtenerTodasVariables', [], {}, db),
+          handleOrianaAction('obtenerIndicadores', [], {}, db)
         ]);
 
         const telegramMsg = construirMensajeTelegram(
@@ -332,20 +335,45 @@ export async function handleOrianaAction(
           indicadoresRaw
         );
 
-        const telegramOk = await enviarTelegramDirecto(telegramMsg);
-        if (!telegramOk) {
-          await encolarMensajeTelegram({
-            mensaje: telegramMsg,
-            registros: rowsToInsert
-          });
+        const tgResult = await enviarTelegramDirectoDetallado(telegramMsg);
+        telegramSent = tgResult.ok;
+        if (!tgResult.ok) {
+          telegramError = tgResult.error || 'Error enviando mensaje a Telegram';
+          await encolarMensajeTelegram(
+            {
+              msg: telegramMsg,
+              mensaje: telegramMsg,
+              registros: rowsToInsert,
+              error: telegramError
+            },
+            'PENDIENTE',
+            db
+          );
+          void recordErrorLog(
+            {
+              module: 'oriana',
+              route: '/api/oriana/guardarRegistro',
+              actionTrigger: 'ORIANA:telegram_send',
+              message: telegramError,
+              httpStatus: tgResult.status || 500,
+              severity: 'warning',
+              source: 'api',
+            },
+            db
+          );
         }
-      } catch (tgErr) {
+      } catch (tgErr: any) {
+        telegramError = tgErr?.message || 'Excepción en despacho a Telegram';
         console.warn('Advertencia en notificación Telegram:', tgErr);
       }
 
       return {
         success: true,
-        message: '✅ Reporte guardado y procesado exitosamente.'
+        telegramSent,
+        telegramError,
+        message: telegramSent
+          ? '✅ Reporte guardado y enviado al grupo de Telegram exitosamente.'
+          : '✅ Reporte guardado en la base de datos (⚠️ pendiente de envío a Telegram; verificar TELEGRAM_BOT_TOKEN).'
       };
     }
 

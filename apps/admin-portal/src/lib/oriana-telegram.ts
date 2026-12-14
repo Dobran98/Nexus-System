@@ -1,7 +1,6 @@
 import { supabaseOriana } from './oriana-db';
 
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-const CHAT_ID_TELEGRAM = process.env.CHAT_ID_TELEGRAM || '-1003081975085';
+const DEFAULT_CHAT_ID_TELEGRAM = '-1003081975085';
 
 export function escapeHtml(str: any): string {
   if (!str) return '';
@@ -11,32 +10,65 @@ export function escapeHtml(str: any): string {
     .replace(/>/g, '&gt;');
 }
 
-export async function enviarTelegramDirecto(msg: string, targetChatId: string | null = null): Promise<boolean> {
-  if (!TELEGRAM_BOT_TOKEN) {
-    console.warn('⚠️ TELEGRAM_BOT_TOKEN no configurado en variables de entorno.');
-    return false;
+export interface TelegramSendResult {
+  ok: boolean;
+  error?: string;
+  status?: number;
+}
+
+export async function enviarTelegramDirectoDetallado(
+  msg: string,
+  targetChatId: string | null = null
+): Promise<TelegramSendResult> {
+  const token = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = String(targetChatId || process.env.CHAT_ID_TELEGRAM || DEFAULT_CHAT_ID_TELEGRAM).trim();
+
+  if (!token) {
+    const err = 'TELEGRAM_BOT_TOKEN no está configurado en las variables de entorno de Vercel.';
+    console.warn('⚠️ ' + err);
+    return { ok: false, error: err };
   }
+
   try {
-    const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        chat_id: String(targetChatId || CHAT_ID_TELEGRAM),
+        chat_id: chatId,
         text: msg,
         parse_mode: 'HTML'
       })
     });
-    return res.ok;
-  } catch (err) {
+
+    if (res.ok) {
+      return { ok: true, status: res.status };
+    }
+
+    const errText = await res.text().catch(() => '');
+    const err = `Telegram API HTTP ${res.status}: ${errText.slice(0, 220)}`;
     console.error('Error al enviar telegram directo:', err);
-    return false;
+    return { ok: false, status: res.status, error: err };
+  } catch (err: any) {
+    const errMsg = err?.message || 'Error de red contactando api.telegram.org';
+    console.error('Error al enviar telegram directo:', errMsg);
+    return { ok: false, error: errMsg };
   }
 }
 
-export async function encolarMensajeTelegram(payload: any, estado = 'PENDIENTE'): Promise<boolean> {
-  if (!supabaseOriana) return false;
+export async function enviarTelegramDirecto(msg: string, targetChatId: string | null = null): Promise<boolean> {
+  const res = await enviarTelegramDirectoDetallado(msg, targetChatId);
+  return res.ok;
+}
+
+export async function encolarMensajeTelegram(
+  payload: any,
+  estado = 'PENDIENTE',
+  dbClient?: any
+): Promise<boolean> {
+  const db = dbClient || supabaseOriana;
+  if (!db) return false;
   try {
-    const { error } = await supabaseOriana.from('cola_telegram').insert({
+    const { error } = await db.from('cola_telegram').insert({
       estado,
       intentos: 0,
       payload
