@@ -5779,6 +5779,188 @@ document.addEventListener("DOMContentLoaded", function() {
 
         google.script.run.withSuccessHandler(function(res) {
             btn.prop('disabled', false).html(orig);
+            if (res.success) {
+                $('#coordSubstitutionModal').modal('hide');
+                showNotification('Éxito', res.message, 'success');
+                populateCoordSubstitutionsTable();
+                updateCoordStats();
+            } else {
+                showNotification('Error', res.message, 'danger');
+            }
+        }).withFailureHandler(function(err) {
+            btn.prop('disabled', false).html(orig);
+            showNotification('Error', err.message, 'danger');
+        }).createSubstitution(data);
+    }
+
+    function handleCoordUpdateSubstitutionStatus(button, newStatus) {
+        const subId = $(button).data('id');
+        if (!confirm('¿Seguro que desea ' + newStatus + ' esta suplencia?')) return;
+        
+        const icon = $(button).html();
+        $(button).prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i>');
+        
+        google.script.run.withSuccessHandler(function(res) {
+            if (res.success) {
+                showNotification('Éxito', res.message, 'success');
+                populateCoordSubstitutionsTable();
+                updateCoordStats();
+            } else {
+                showNotification('Error', res.message, 'danger');
+                $(button).prop('disabled', false).html(icon);
+            }
+        }).withFailureHandler(function(err) {
+            showNotification('Error', err.message, 'danger');
+            $(button).prop('disabled', false).html(icon);
+        }).updateSubstitutionStatus(subId, newStatus, currentUser.userId);
+    }
+
+    function handleCoordDeleteSubstitution() {
+        const subId = $(this).data('id');
+        if (!confirm('¿Seguro de eliminar este registro?')) return;
+        
+        google.script.run.withSuccessHandler(function(res) {
+            if (res.success) {
+                showNotification('Éxito', res.message, 'success');
+                populateCoordSubstitutionsTable();
+                updateCoordStats();
+            } else {
+                showNotification('Error', res.message, 'danger');
+            }
+        }).withFailureHandler(function(err) {
+            showNotification('Error', err.message, 'danger');
+        }).deleteSubstitution(subId, currentUser.userId);
+    }
+
+    function updateCoordStats() {
+        const s = '<div class="spinner-border spinner-border-sm"></div>'; 
+        $('#coord-stats-total-users, #coord-stats-today-checks, #coord-stats-pending-perms, #coord-stats-pending-subs').html(s);
+        google.script.run.withSuccessHandler(function(stats) {
+            $('#coord-stats-total-users').text(stats.totalUsers);
+            $('#coord-stats-today-checks').text(stats.todayChecks);
+            $('#coord-stats-pending-perms').text(stats.pendingPerms);
+            $('#coord-stats-pending-subs').text(stats.pendingSubs);
+        }).getCoordDashboardStats(currentUser.areas);
+    }
+
+    // Arranque de la App con Nexus SSO - Forzado Atómico
+    (async function() { 
+        try {
+            const ssoRes = await fetch('/api/auth/me?t=' + Date.now());
+            const ssoData = await ssoRes.json();
+            if (ssoData && ssoData.authenticated && ssoData.user) {
+                const u = ssoData.user;
+                console.log('[ASYS] Nexus SSO - Autenticando usuario activo:', u.email, u.role, u.subRol);
+                
+                // Limpiar cualquier residuo de usuario previo
+                sessionStorage.clear();
+                
+                currentUser = {
+                    userId: u.userId || u.id,
+                    name: u.name,
+                    role: u.role || (u.isAdmin ? (u.isSuperAdmin ? 'Superadmin' : 'Admin') : 'Operador'),
+                    subRol: u.subRol || (u.isSuperAdmin ? 'Superadmin' : (u.isAdmin ? 'coordinador general' : 'Operador/a')),
+                    isSuperAdmin: Boolean(u.isSuperAdmin),
+                    isAdmin: Boolean(u.isAdmin),
+                    foto: u.fotoUrl || '',
+                    areas: u.areas || [],
+                    email: u.email,
+                    masterQRId: "QR-MAESTRO-ASISTENCIA-V1"
+                };
+                sessionStorage.setItem("currentUser", JSON.stringify(currentUser));
+                masterQRId = currentUser.masterQRId;
+                
+                // Enrutamiento directo e instantáneo al panel del rol activo
+                routeByRole(currentUser);
+                return;
+            } else {
+                console.warn('[ASYS] No hay sesión activa en Nexus. Limpiando almacenamiento.');
+                sessionStorage.clear();
+                loadLoginPage();
+                return;
+            }
+        } catch (ssoErr) {
+            console.warn('[ASYS] Error verificando SSO:', ssoErr);
+        }
+
+        let u = sessionStorage.getItem("currentUser"); 
+        if (u) {
+            currentUser = JSON.parse(u);
+            masterQRId = currentUser.masterQRId || "QR-MAESTRO-ASISTENCIA-V1";
+            routeByRole(currentUser);
+        } else {
+            loadLoginPage();
+        }
+    })();
+
+    // =======================================================
+    // ============= MODULO DE AMONESTACIONES =================
+    // =======================================================
+    
+    // --- SECCIÓN: CONFIG HORARIOS ---
+    function populateConfigHorarios() {
+        function render(configs) {
+            configs.forEach(c => {
+                if (c.clave === 'HORA_ENTRADA_MANANA') $('#cfg-in-manana').val(c.valor);
+                if (c.clave === 'HORA_SALIDA_MANANA') $('#cfg-out-manana').val(c.valor);
+                if (c.clave === 'HORA_ENTRADA_TARDE') $('#cfg-in-tarde').val(c.valor);
+                if (c.clave === 'HORA_SALIDA_TARDE') $('#cfg-out-tarde').val(c.valor);
+                if (c.clave === 'HORA_ENTRADA_MIXTO') $('#cfg-in-mixto').val(c.valor);
+                if (c.clave === 'HORA_SALIDA_MIXTO') $('#cfg-out-mixto').val(c.valor);
+                if (c.clave === 'TOLERANCIA_RETARDO_MIN') $('#cfg-tolerancia').val(c.valor);
+                if (c.clave === 'GPS_LATITUD') $('#cfg-gps-latitud').val(c.valor);
+                if (c.clave === 'GPS_LONGITUD') $('#cfg-gps-longitud').val(c.valor);
+                if (c.clave === 'GPS_RADIO_METEROS' || c.clave === 'GPS_RADIO_METROS') $('#cfg-gps-radio').val(c.valor);
+            });
+        }
+        if (cachedAdminData && cachedAdminData.configHorarios) {
+            render(cachedAdminData.configHorarios);
+            return;
+        }
+        google.script.run.withSuccessHandler(render).getConfigHorarios();
+    }
+
+    function handleSaveConfigHorarios(e) {
+        e.preventDefault();
+        const btn = $('#config-horarios-form button[type="submit"]');
+        const orig = btn.html();
+        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i>');
+
+        const configs = [
+            { clave: 'HORA_ENTRADA_MANANA', valor: $('#cfg-in-manana').val() },
+            { clave: 'HORA_SALIDA_MANANA', valor: $('#cfg-out-manana').val() },
+            { clave: 'HORA_ENTRADA_TARDE', valor: $('#cfg-in-tarde').val() },
+            { clave: 'HORA_SALIDA_TARDE', valor: $('#cfg-out-tarde').val() },
+            { clave: 'HORA_ENTRADA_MIXTO', valor: $('#cfg-in-mixto').val() },
+            { clave: 'HORA_SALIDA_MIXTO', valor: $('#cfg-out-mixto').val() },
+            { clave: 'TOLERANCIA_RETARDO_MIN', valor: $('#cfg-tolerancia').val() }
+        ];
+
+        if (isUserSuperAdmin(currentUser)) {
+            configs.push({ clave: 'GPS_LATITUD', valor: $('#cfg-gps-latitud').val() });
+            configs.push({ clave: 'GPS_LONGITUD', valor: $('#cfg-gps-longitud').val() });
+            configs.push({ clave: 'GPS_RADIO_METROS', valor: $('#cfg-gps-radio').val() });
+        }
+
+        google.script.run.withSuccessHandler(function(res) {
+            btn.prop('disabled', false).html(orig);
+            if (res.success) {
+                showNotification('Éxito', res.message, 'success');
+            } else {
+                showNotification('Error', res.message, 'danger');
+            }
+        }).withFailureHandler(function(err) {
+            btn.prop('disabled', false).html(orig);
+            showNotification('Error', err.message, 'danger');
+        }).saveConfigHorarios(configs, currentUser.userId);
+    }
+
+    function handleSetupTriggers() {
+        const btn = $('#setup-triggers-btn');
+        const orig = btn.html();
+        if (!confirm('¿Desea configurar los triggers automáticos de cierre y verificación de asistencia? Esto sobreescribirá triggers existentes.')) return;
+        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i> Configurando...');
+        
         google.script.run.withSuccessHandler(function(res) {
             btn.prop('disabled', false).html(orig);
             if (res.success) {
