@@ -38,10 +38,14 @@ import {
   Megaphone,
   Send,
   QrCode,
-  Upload
+  Upload,
+  FileSpreadsheet,
+  Calendar,
+  Download
 } from 'lucide-react';
 import { NotificationCenter } from '@/components/NotificationCenter';
 import { AsysAdminBridgeModal } from '@/components/AsysAdminBridgeModal';
+import { downloadXlsxWorkbook } from '@/lib/excelExport';
 
 interface UserItem {
   id: string;
@@ -114,6 +118,21 @@ export default function UsersManagementPage() {
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
+  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
+  const [downloadingNomina, setDownloadingNomina] = useState(false);
+  const [isAttendanceExportOpen, setIsAttendanceExportOpen] = useState(false);
+  const [exportingAttendance, setExportingAttendance] = useState(false);
+  const [attendanceMode, setAttendanceMode] = useState<'day' | 'range' | 'week' | 'month'>('day');
+  const getTodayVetYmd = () =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Caracas',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  const [attDay, setAttDay] = useState<string>(() => getTodayVetYmd());
+  const [attStartDate, setAttStartDate] = useState<string>(() => getTodayVetYmd());
+  const [attEndDate, setAttEndDate] = useState<string>(() => getTodayVetYmd());
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Formulario de Creación
@@ -399,13 +418,23 @@ export default function UsersManagementPage() {
     fetchUsers();
   };
 
+  const normalizeRoleForSelect = (rawRole?: string): string => {
+    const key = String(rawRole || '').toLowerCase().trim();
+    if (key === 'superadmin') return 'superadmin';
+    if (key === 'admin' || key === 'module_admin') return 'admin';
+    if (key === 'coordinador_general') return 'coordinador_general';
+    if (key === 'coordinador' || key === 'coordinator') return 'coordinador';
+    if (key === 'supervisor') return 'supervisor';
+    return 'analista_operador';
+  };
+
   // Abrir modal de edición
   const openEditModal = (u: UserItem) => {
     setEditUser(u);
     setEditForm({
       fullName: u.full_name || '',
       documentId: u.document_id || '',
-      roleName: u.role_name || 'multi_operator',
+      roleName: normalizeRoleForSelect(u.role_name),
       subRol: u.sub_rol || 'Operador/a',
       turno: u.turno || 'Mañana',
       phoneNumber: u.phone_number || '',
@@ -595,6 +624,273 @@ export default function UsersManagementPage() {
     }
   };
 
+  // Eliminar usuario en cascada (Nexus + ASYS + Oriana + Briana)
+  const handleDeleteUser = async (u: UserItem) => {
+    const emailLow = String(u.email || '').toLowerCase();
+    if (emailLow.includes('brando') || emailLow.includes('bralez') || emailLow.includes('dobran')) {
+      setFeedback({ type: 'error', message: 'No se puede eliminar una cuenta de la Dirección Fundadora.' });
+      return;
+    }
+    if (
+      !confirm(
+        `⚠️ ELIMINACIÓN PERMANENTE\n\n¿Desea eliminar a ${u.full_name} (${u.email}) de Nexus, ASYS, Oriana y todos los módulos vinculados?\n\nEsta acción revocará su acceso y borrará su ficha de usuario. (Si solo desea bloquear su acceso temporalmente, use "Suspender").`
+      )
+    ) {
+      return;
+    }
+
+    setDeletingUserId(u.id);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: u.id }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setFeedback({
+          type: 'success',
+          message: data.message || `Usuario ${u.full_name} eliminado de todos los módulos.`,
+        });
+        await fetchUsers();
+      } else {
+        setFeedback({ type: 'error', message: data.error || 'No se pudo eliminar el usuario.' });
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Error de conexión al eliminar usuario.' });
+    } finally {
+      setDeletingUserId(null);
+    }
+  };
+
+  // Descargar Nómina Completa en Excel (.xlsx) — Coordinador General hacia abajo (sin Superadmin ni Fundador)
+  const handleDownloadNomina = async () => {
+    setDownloadingNomina(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/admin/users');
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'No se pudo obtener la nómina desde Nexus.');
+      }
+
+      const rawList: UserItem[] = Array.isArray(data.users) ? data.users : [];
+      const nominaUsers = rawList.filter((u) => {
+        const roleLow = `${u.role_name || ''} ${u.sub_rol || ''}`.toLowerCase();
+        const idLow = `${u.email || ''} ${u.legacy_username || ''} ${u.full_name || ''}`.toLowerCase();
+        if (roleLow.includes('superadmin') || roleLow.includes('fundador')) return false;
+        if (
+          idLow.includes('brando') ||
+          idLow.includes('bralez') ||
+          idLow.includes('dobran') ||
+          idLow.includes('admin@empresa.com')
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+      if (nominaUsers.length === 0) {
+        setFeedback({ type: 'error', message: 'No hay usuarios elegibles para exportar en la nómina.' });
+        return;
+      }
+
+      const rows = nominaUsers
+        .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || '')))
+        .map((u) => {
+          const roleLabel = ROLE_LABELS[u.role_name]?.label || u.role_name || 'Analista - Operador';
+          const areasTxt = Array.isArray(u.areas_ids) ? u.areas_ids.join(', ') : String(u.areas_ids || 'Todas');
+          const fechaReg = u.created_at
+            ? new Date(u.created_at).toLocaleDateString('es-VE', { timeZone: 'America/Caracas' })
+            : '';
+          return {
+            full_name: u.full_name || '',
+            document_id: u.document_id || '',
+            email: u.email || '',
+            legacy_username: u.legacy_username || '',
+            role: roleLabel,
+            sub_rol: u.sub_rol || '',
+            turno: u.turno || 'Mañana',
+            institucion: u.institucion || 'Sede Central',
+            areas: areasTxt,
+            extension: u.extension || '',
+            phone_number: u.phone_number || '',
+            address: u.address || '',
+            estado: u.is_active ? 'Activo' : 'Suspendido',
+            created_at: fechaReg,
+          };
+        });
+
+      const today = getTodayVetYmd();
+      downloadXlsxWorkbook(`Nomina_Personal_Nexus_${today}.xlsx`, [
+        {
+          name: 'Nómina General',
+          columns: [
+            { key: 'full_name', header: 'Nombre Completo', width: 28 },
+            { key: 'document_id', header: 'Cédula / Documento', width: 18 },
+            { key: 'email', header: 'Correo Corporativo', width: 28 },
+            { key: 'legacy_username', header: 'Usuario', width: 16 },
+            { key: 'role', header: 'Rol Nexus', width: 20 },
+            { key: 'sub_rol', header: 'Cargo / Sub-Rol', width: 22 },
+            { key: 'turno', header: 'Turno', width: 14 },
+            { key: 'institucion', header: 'Sede / Institución', width: 22 },
+            { key: 'areas', header: 'Áreas Autorizadas', width: 26 },
+            { key: 'extension', header: 'Extensión', width: 12 },
+            { key: 'phone_number', header: 'Teléfono', width: 16 },
+            { key: 'address', header: 'Dirección', width: 26 },
+            { key: 'estado', header: 'Estado', width: 12 },
+            { key: 'created_at', header: 'Fecha Registro', width: 16 },
+          ],
+          rows,
+        },
+      ]);
+
+      setFeedback({
+        type: 'success',
+        message: `Nómina descargada en Excel (${rows.length} colaboradores, sin Superadmin ni Fundador).`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Error al generar el Excel de nómina.' });
+    } finally {
+      setDownloadingNomina(false);
+    }
+  };
+
+  // Resolver rango de fechas para Descargar Asistencia
+  const resolveAttendanceRange = (): { start: string; end: string; label: string } => {
+    const today = getTodayVetYmd();
+    if (attendanceMode === 'day') {
+      const target = attDay || today;
+      return { start: target, end: target, label: target };
+    }
+    if (attendanceMode === 'week') {
+      const base = new Date(`${today}T12:00:00Z`);
+      const dayOfWeek = base.getUTCDay();
+      const diffToMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+      const monday = new Date(base);
+      monday.setUTCDate(base.getUTCDate() - diffToMonday);
+      const start = monday.toISOString().slice(0, 10);
+      return { start, end: today, label: `Semana_${start}_a_${today}` };
+    }
+    if (attendanceMode === 'month') {
+      const start = `${today.slice(0, 7)}-01`;
+      return { start, end: today, label: `Mes_${today.slice(0, 7)}` };
+    }
+    const start = attStartDate || today;
+    const end = attEndDate || start;
+    return {
+      start: start <= end ? start : end,
+      end: start <= end ? end : start,
+      label: `${start}_a_${end}`,
+    };
+  };
+
+  // Descargar Asistencia ASYS en Excel (.xlsx) desde Nexus
+  const handleDownloadAttendanceExcel = async () => {
+    setExportingAttendance(true);
+    setFeedback(null);
+    try {
+      const { start, end, label } = resolveAttendanceRange();
+      const res = await fetch('/api/asys/getCompleteAttendanceReport', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify([start, end]),
+      });
+      const reportRows = await res.json();
+      if (!res.ok || !Array.isArray(reportRows)) {
+        throw new Error(reportRows?.error || 'No se pudo obtener el reporte de asistencia desde ASYS.');
+      }
+
+      if (reportRows.length === 0) {
+        setFeedback({ type: 'error', message: `No se encontraron registros de asistencia entre ${start} y ${end}.` });
+        return;
+      }
+
+      const summaryMap: Record<
+        string,
+        { name: string; institucion: string; turno: string; presentes: number; ausentes: number; enTurno: number; totalDias: number }
+      > = {};
+      reportRows.forEach((r: any) => {
+        const key = String(r.name || 'Operador');
+        if (!summaryMap[key]) {
+          summaryMap[key] = {
+            name: key,
+            institucion: r.institucion || 'Sede Central',
+            turno: r.turno || 'Mañana',
+            presentes: 0,
+            ausentes: 0,
+            enTurno: 0,
+            totalDias: 0,
+          };
+        }
+        summaryMap[key].totalDias++;
+        const st = String(r.status || '');
+        if (st.startsWith('Presente')) {
+          summaryMap[key].presentes++;
+          if (st.includes('En turno') || (r.horaEntrada && !r.horaSalida)) {
+            summaryMap[key].enTurno++;
+          }
+        } else if (st === 'Ausente') {
+          summaryMap[key].ausentes++;
+        }
+      });
+
+      const summaryRows = Object.values(summaryMap)
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((s) => ({
+          name: s.name,
+          institucion: s.institucion,
+          turno: s.turno,
+          presentes: s.presentes,
+          ausentes: s.ausentes,
+          enTurno: s.enTurno,
+          pct: s.totalDias > 0 ? `${Math.round((s.presentes / s.totalDias) * 100)}%` : '0%',
+        }));
+
+      downloadXlsxWorkbook(`Asistencia_ASYS_${label}.xlsx`, [
+        {
+          name: 'Asistencia Detallada',
+          columns: [
+            { key: 'date', header: 'Fecha', width: 14 },
+            { key: 'tipoDia', header: 'Tipo de Día', width: 24 },
+            { key: 'name', header: 'Operador / Analista', width: 28 },
+            { key: 'institucion', header: 'Institución / Sede', width: 22 },
+            { key: 'turno', header: 'Turno', width: 14 },
+            { key: 'horaEntrada', header: 'Hora Entrada (VET)', width: 18 },
+            { key: 'horaSalida', header: 'Hora Salida (VET)', width: 18 },
+            { key: 'status', header: 'Estado', width: 20 },
+            { key: 'comentarios', header: 'Comentarios', width: 28 },
+          ],
+          rows: reportRows,
+        },
+        {
+          name: 'Resumen por Operador',
+          columns: [
+            { key: 'name', header: 'Operador / Analista', width: 28 },
+            { key: 'institucion', header: 'Institución / Sede', width: 22 },
+            { key: 'turno', header: 'Turno', width: 14 },
+            { key: 'presentes', header: 'Días Presente', width: 15 },
+            { key: 'ausentes', header: 'Días Ausente', width: 15 },
+            { key: 'enTurno', header: 'En Turno (Sin Salida)', width: 20 },
+            { key: 'pct', header: '% Asistencia', width: 15 },
+          ],
+          rows: summaryRows,
+        },
+      ]);
+
+      setIsAttendanceExportOpen(false);
+      setFeedback({
+        type: 'success',
+        message: `Asistencia descargada en Excel (${start} al ${end} · ${reportRows.length} registros de operadores-analistas).`,
+      });
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Error al exportar asistencia ASYS.' });
+    } finally {
+      setExportingAttendance(false);
+    }
+  };
+
   if (!authorized) {
     return (
       <main className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-white text-center">
@@ -647,7 +943,26 @@ export default function UsersManagementPage() {
             </div>
           </div>
 
-          <div className="flex items-center space-x-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleDownloadNomina}
+              disabled={downloadingNomina}
+              title="Descargar nómina completa en Excel (desde Coordinador General hacia abajo)"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-800/60 text-cyan-300 font-bold text-xs transition-all cursor-pointer disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-cyan-400" />
+              <span>{downloadingNomina ? 'Generando...' : 'Descargar Nómina'}</span>
+            </button>
+
+            <button
+              onClick={() => setIsAttendanceExportOpen(true)}
+              title="Descargar Excel de asistencia ASYS por día, semana, mes o rango de fechas"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-950/50 hover:bg-teal-900/60 border border-teal-800/60 text-teal-300 font-bold text-xs transition-all cursor-pointer"
+            >
+              <Calendar className="w-4 h-4 text-teal-400" />
+              <span>Descargar Asistencia</span>
+            </button>
+
             {allowedModals.asys_admin_bridge_modal && (
               <button
                 onClick={() => setIsAsysControlOpen(true)}
@@ -981,6 +1296,20 @@ export default function UsersManagementPage() {
                               {u.is_active ? <UserX className="w-3.5 h-3.5" /> : <UserCheck className="w-3.5 h-3.5" />}
                               <span>{togglingUserId === u.id ? '...' : u.is_active ? 'Suspender' : 'Reactivar'}</span>
                             </button>
+                            {!(
+                              u.email.toLowerCase().includes('brando') ||
+                              u.email.toLowerCase().includes('bralez') ||
+                              u.email.toLowerCase().includes('dobran')
+                            ) && (
+                              <button
+                                onClick={() => handleDeleteUser(u)}
+                                disabled={deletingUserId === u.id}
+                                title="Eliminar usuario permanentemente de Nexus, ASYS, Oriana y todos los módulos"
+                                className="p-1.5 rounded-lg bg-rose-950/50 hover:bg-rose-900/80 text-rose-400 hover:text-rose-200 border border-rose-900/60 transition-all cursor-pointer disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -2084,6 +2413,153 @@ export default function UsersManagementPage() {
             </form>
           </div>
         </div>
+        </ModalPortal>
+      )}
+
+      {/* ── MODAL DESCARGAR ASISTENCIA ASYS (.XLSX) ── */}
+      {isAttendanceExportOpen && (
+        <ModalPortal>
+          <div className="fixed inset-0 z-[9999] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+            <div className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl p-6 space-y-5 relative my-auto">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-10 w-10 rounded-xl bg-teal-600/20 border border-teal-500/30 flex items-center justify-center text-teal-400">
+                    <Calendar className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-bold text-white tracking-tight">Descargar Asistencia ASYS (Excel)</h2>
+                    <p className="text-[11px] text-slate-400">
+                      Solo Operadores y Analistas · Hora oficial Venezuela (UTC-4)
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsAttendanceExportOpen(false)}
+                  className="text-slate-400 hover:text-white p-1 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Selector de Modo */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {[
+                  { key: 'day', label: 'Un Día' },
+                  { key: 'week', label: 'Esta Semana' },
+                  { key: 'month', label: 'Este Mes' },
+                  { key: 'range', label: 'Rango Fechas' },
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setAttendanceMode(opt.key as any)}
+                    className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      attendanceMode === opt.key
+                        ? 'bg-teal-600 text-white border-teal-500 shadow-md shadow-teal-950/50'
+                        : 'bg-slate-950/70 text-slate-300 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Controles según período elegido */}
+              {attendanceMode === 'day' && (
+                <div className="space-y-3 p-4 rounded-2xl bg-slate-950/60 border border-slate-800">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">
+                      Fecha específica
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setAttDay(getTodayVetYmd())}
+                        className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-teal-300 cursor-pointer"
+                      >
+                        Hoy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const d = new Date(`${getTodayVetYmd()}T12:00:00Z`);
+                          d.setUTCDate(d.getUTCDate() - 1);
+                          setAttDay(d.toISOString().slice(0, 10));
+                        }}
+                        className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-300 cursor-pointer"
+                      >
+                        Ayer
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="date"
+                    value={attDay}
+                    onChange={(e) => setAttDay(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-teal-500"
+                  />
+                </div>
+              )}
+
+              {attendanceMode === 'range' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-slate-950/60 border border-slate-800">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">
+                      Desde
+                    </label>
+                    <input
+                      type="date"
+                      value={attStartDate}
+                      onChange={(e) => setAttStartDate(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-teal-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">
+                      Hasta
+                    </label>
+                    <input
+                      type="date"
+                      value={attEndDate}
+                      onChange={(e) => setAttEndDate(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-teal-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {(attendanceMode === 'week' || attendanceMode === 'month') && (
+                <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 text-xs text-slate-300 space-y-1">
+                  <p className="font-semibold text-teal-300">
+                    Período seleccionado: {resolveAttendanceRange().start} al {resolveAttendanceRange().end}
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Incluye 2 hojas: <strong>Asistencia Detallada</strong> (Entrada, Salida y Estado) y{' '}
+                    <strong>Resumen por Operador</strong>.
+                  </p>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsAttendanceExportOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadAttendanceExcel}
+                  disabled={exportingAttendance}
+                  className="px-5 py-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 disabled:opacity-50 text-white font-bold text-xs shadow-lg shadow-teal-950/40 transition-all cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportingAttendance ? 'Generando Excel...' : 'Descargar Excel (.xlsx)'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </ModalPortal>
       )}
 

@@ -12,8 +12,9 @@ export const dynamic = 'force-dynamic';
 // Mapea claves de rol Nexus al conjunto oficial de public.roles (migración 0016)
 function mapRoleToDbRoleName(roleName: string): string {
   const key = String(roleName || '').toLowerCase().trim();
-  if (key === 'operator') return 'analista_operador';
+  if (key === 'operator' || key === 'multi_operator' || key === 'data_analyst') return 'analista_operador';
   if (key === 'coordinator') return 'coordinador';
+  if (key === 'module_admin') return 'admin';
   return key || 'analista_operador';
 }
 
@@ -489,6 +490,98 @@ export async function PATCH(req: NextRequest) {
     });
   } catch (err: any) {
     console.error('PATCH /api/admin/users error:', err);
+    return NextResponse.json({ error: err.message }, { status: 500 });
+  }
+}
+
+// ── DELETE: ELIMINAR USUARIO EN CASCADA (NEXUS + ASYS + ORIANA + EXTENSIONES) ─
+export async function DELETE(req: NextRequest) {
+  try {
+    const supabase = createSupabaseServerClient();
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+
+    if (authError || !authData?.user) {
+      return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+    }
+
+    const authStatus = await verifyAdminAuthorization(supabase, authData.user);
+    if (!authStatus.authorized) {
+      return NextResponse.json(
+        { error: 'Acceso restringido: Se requieren privilegios de Administrador o Coordinador General' },
+        { status: 403 }
+      );
+    }
+
+    const { searchParams } = new URL(req.url);
+    const body = await req.json().catch(() => ({}));
+    const userId = String(body?.userId || searchParams.get('userId') || '').trim();
+
+    if (!userId) {
+      return NextResponse.json({ error: 'Identificador de usuario (userId) requerido' }, { status: 400 });
+    }
+
+    if (userId === authData.user.id) {
+      return NextResponse.json({ error: 'No puedes eliminar tu propia cuenta activa.' }, { status: 400 });
+    }
+
+    const serviceSb = getServiceSupabase(supabase);
+    let targetEmail = '';
+    try {
+      const { data: targetAuthData } = await serviceSb.auth.admin.getUserById(userId);
+      targetEmail = String(targetAuthData?.user?.email || '').toLowerCase();
+    } catch {
+      targetEmail = '';
+    }
+    if (!targetEmail) {
+      try {
+        const { data: legTarget } = await (serviceSb.from('usuarios') as any)
+          .select('email')
+          .eq('user_id', userId)
+          .limit(1);
+        targetEmail = String(legTarget?.[0]?.email || '').toLowerCase();
+      } catch {}
+    }
+
+    if (isFounderEmail(targetEmail)) {
+      return NextResponse.json(
+        { error: 'Operación denegada: No se puede eliminar una cuenta de la Dirección Fundadora.' },
+        { status: 403 }
+      );
+    }
+
+    // Blindaje Stealth: solo SuperAdmin/Fundador puede eliminar a otro SuperAdmin
+    if (!authStatus.isSuperAdmin) {
+      const { data: targetRoles } = await (supabase.from('user_roles') as any)
+        .select('roles!inner(name)')
+        .eq('user_id', userId);
+      const targetRoleNames: string[] = (targetRoles ?? []).map((r: any) => r.roles?.name as string).filter(Boolean);
+      if (targetRoleNames.includes('superadmin') || targetRoleNames.includes('fundador_dev')) {
+        return NextResponse.json(
+          { error: 'Operación denegada: Solo la Dirección Fundadora puede eliminar un Superadmin.' },
+          { status: 403 }
+        );
+      }
+    }
+
+    const { data: result, error: rpcError } = await (supabase.rpc as any)('nexus_admin_delete_user', {
+      p_user_id: userId,
+    });
+
+    if (rpcError) {
+      console.error('Error in nexus_admin_delete_user RPC:', rpcError);
+      return NextResponse.json({ error: rpcError.message }, { status: 500 });
+    }
+
+    if (!result?.success) {
+      return NextResponse.json({ error: result?.error || 'No se pudo eliminar el usuario' }, { status: 400 });
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: result.message || 'Usuario eliminado y sincronizado en todos los módulos.',
+    });
+  } catch (err: any) {
+    console.error('DELETE /api/admin/users error:', err);
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }

@@ -2017,8 +2017,13 @@ document.addEventListener("DOMContentLoaded", function() {
                     { id: '#manual-requests-tab', cardId: '#card-manual-requests', action: 'manual-requests' }
                 ];
                 
+                // Gestión de usuarios, bajas y permisos centralizada exclusivamente en Nexus (/users)
+                const nexusCentralizedAdminActions = ['users', 'delete-requests', 'access-rules'];
                 tabsAdmin.forEach(tab => {
-                    if (hasPermission('AdminDashboard', tab.action)) {
+                    if (nexusCentralizedAdminActions.indexOf(tab.action) !== -1) {
+                        $(tab.id).closest('li').hide();
+                        $(tab.cardId).hide();
+                    } else if (hasPermission('AdminDashboard', tab.action)) {
                         $(tab.id).closest('li').show();
                         $(tab.cardId).show();
                     } else {
@@ -4814,8 +4819,12 @@ document.addEventListener("DOMContentLoaded", function() {
                     { id: '#coord-manual-requests-tab', cardId: '#coord-card-manual-requests', action: 'manual-requests' }
                 ];
                 
+                // Gestión de usuarios centralizada exclusivamente en Nexus (/users)
                 tabsCoord.forEach(tab => {
-                    if (hasPermission('CoordDashboard', tab.action)) {
+                    if (tab.action === 'users') {
+                        $(tab.id).closest('li').hide();
+                        $(tab.cardId).hide();
+                    } else if (hasPermission('CoordDashboard', tab.action)) {
                         $(tab.id).closest('li').show();
                         $(tab.cardId).show();
                     } else {

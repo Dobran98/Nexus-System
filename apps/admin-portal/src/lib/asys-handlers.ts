@@ -390,6 +390,33 @@ function computePairedHoursMillis(dayRecords: Array<{ tsMs: number; tipo: string
   return totalMs;
 }
 
+/**
+ * Extrae horaEntrada y horaSalida reales de un día:
+ * - Ignora cualquier Salida huérfana anterior a la primera Entrada del día (cierre de sesión vieja).
+ * - Si el último registro del día es Entrada (operador todavía DENTRO / en turno),
+ *   horaSalida queda vacía ("") para no reportar salidas falsas o accidentales previas.
+ */
+function extractDailyEntryExit(
+  recs: Array<{ tipo: string; timeStr: string; tsMs: number }>
+): { horaEntrada: string; horaSalida: string; isStillInside: boolean; pairedMs: number; entries: string[]; exits: string[] } {
+  const sorted = [...recs].sort((a, b) => a.tsMs - b.tsMs);
+  const firstEntryIdx = sorted.findIndex((r) => String(r.tipo || '').toLowerCase() === 'entrada');
+  if (firstEntryIdx === -1) {
+    return { horaEntrada: '', horaSalida: '', isStillInside: false, pairedMs: 0, entries: [], exits: [] };
+  }
+  const relevant = sorted.slice(firstEntryIdx);
+  const horaEntrada = relevant[0].timeStr;
+  const lastRec = relevant[relevant.length - 1];
+  const isStillInside = String(lastRec.tipo || '').toLowerCase() === 'entrada';
+  const horaSalida = isStillInside ? '' : lastRec.timeStr;
+  const entries = relevant.filter((r) => String(r.tipo || '').toLowerCase() === 'entrada').map((r) => r.timeStr);
+  const exits = isStillInside
+    ? []
+    : relevant.filter((r) => String(r.tipo || '').toLowerCase() !== 'entrada').map((r) => r.timeStr);
+  const pairedMs = computePairedHoursMillis(relevant);
+  return { horaEntrada, horaSalida, isStillInside, pairedMs, entries, exits };
+}
+
 async function computeHoursReport(db: any, startDate?: string, endDate?: string, areaFilter?: string[]) {
   const today = getVenezuelaDateYmd();
   const start = startDate || today;
@@ -628,16 +655,23 @@ async function computeCompleteAttendanceReport(
 
       if (hasRecords) {
         const recs = [...(attMap.get(key) || [])].sort((a, b) => a.tsMs - b.tsMs);
-        const entries = recs.filter((r) => r.tipo.toLowerCase() === 'entrada');
-        const exits = recs.filter((r) => r.tipo.toLowerCase() === 'salida');
-        if (entries.length > 0) horaEntrada = entries[0].timeStr;
-        if (exits.length > 0) horaSalida = exits[exits.length - 1].timeStr;
-        status = 'Presente';
-        const extraNotes = recs
-          .map((r) => (r.estado && r.estado !== 'Correcto' ? r.estado : r.notas))
-          .filter(Boolean);
-        if (extraNotes.length > 0) {
-          comentarios = Array.from(new Set(extraNotes)).join(' | ');
+        const daily = extractDailyEntryExit(recs);
+        if (daily.horaEntrada) {
+          horaEntrada = daily.horaEntrada;
+          horaSalida = daily.horaSalida;
+          status = daily.isStillInside ? 'Presente (En turno)' : 'Presente';
+          const extraNotes = recs
+            .map((r) => (r.estado && r.estado !== 'Correcto' ? r.estado : r.notas))
+            .filter(Boolean);
+          if (extraNotes.length > 0) {
+            comentarios = Array.from(new Set(extraNotes)).join(' | ');
+          }
+        } else if (subLookup.has(key)) {
+          status = 'Suplencia';
+          comentarios = subLookup.get(key) || '';
+        } else if (permLookup.has(key)) {
+          status = 'Permiso';
+          comentarios = permLookup.get(key) || '';
         }
       } else if (subLookup.has(key)) {
         status = 'Suplencia';
@@ -711,19 +745,15 @@ async function computeDetailedHoursReport(
 
   const workedDays = Object.entries(dailyMap)
     .map(([date, day]) => {
-      day.records.sort((a, b) => a.tsMs - b.tsMs);
-      day.records.forEach((rec) => {
-        if (rec.tipo.toLowerCase() === 'entrada') day.entries.push(rec.timeStr);
-        else day.exits.push(rec.timeStr);
-      });
-      const totalMs = computePairedHoursMillis(day.records);
+      const daily = extractDailyEntryExit(day.records);
       return {
         date,
-        totalHours: Number((totalMs / (1000 * 60 * 60)).toFixed(2)),
-        entries: day.entries.join(', ') || '—',
-        exits: day.exits.join(', ') || '—',
+        totalHours: Number((daily.pairedMs / (1000 * 60 * 60)).toFixed(2)),
+        entries: daily.entries.join(', ') || '—',
+        exits: daily.exits.join(', ') || '—',
       };
     })
+    .filter((d) => d.entries !== '—')
     .sort((a, b) => b.date.localeCompare(a.date));
 
   const workedSet = new Set(workedDays.map((d) => d.date));
@@ -828,7 +858,7 @@ async function computeComprehensiveReport(
     }
     const item = statsByName[r.name];
     item.diasLaborables++;
-    if (r.status === 'Presente') item.diasPresente++;
+    if (String(r.status || '').startsWith('Presente')) item.diasPresente++;
     else if (r.status === 'Ausente') {
       item.diasAusente++;
       item.fechasAusencia.push(r.date);
@@ -913,11 +943,15 @@ async function computeComprehensiveReport(
   });
 
   Object.values(attByUserDay).forEach((entry) => {
-    const hasIn = entry.recs.some((r) => String(r.tipo || '').toLowerCase() === 'entrada');
-    const hasOut = entry.recs.some((r) => String(r.tipo || '').toLowerCase() === 'salida');
-    if (hasIn && !hasOut) {
-      const firstIn = entry.recs.find((r) => String(r.tipo || '').toLowerCase() === 'entrada');
-      sinSalida.push({ nombre: entry.nombre, fecha: entry.date, hora: firstIn?._hora || '' });
+    const daily = extractDailyEntryExit(
+      entry.recs.map((r: any) => ({
+        tipo: String(r.tipo || 'Entrada'),
+        timeStr: r._hora || '',
+        tsMs: new Date(r.timestamp || r.created_at).getTime(),
+      }))
+    );
+    if (daily.horaEntrada && daily.isStillInside) {
+      sinSalida.push({ nombre: entry.nombre, fecha: entry.date, hora: daily.horaEntrada });
     }
   });
 
@@ -941,7 +975,7 @@ async function computeComprehensiveReport(
 
   const guardiasDetalle = (dutiesRes.data || []).map((g: any) => {
     const d = formatDateYmd(g.fecha);
-    const asistentes = completeRows.filter((r) => r.date === d && r.status === 'Presente');
+    const asistentes = completeRows.filter((r) => r.date === d && String(r.status || '').startsWith('Presente'));
     return {
       fecha: d,
       turno: g.turno_guardia || 'Mañana',
@@ -1453,7 +1487,8 @@ export async function handleAsysAction(
           ? db.from('horarios_usuarios').select('*').in('user_id', effectiveIds).order('created_at', { ascending: false }).limit(50)
           : db.from('horarios_usuarios').select('*').eq('user_id', uid).order('created_at', { ascending: false }).limit(50),
       ]);
-      const last = attendance[0];
+      const todayVet = getVenezuelaDateYmd();
+      const last = attendance.find((a: any) => getVenezuelaDateYmd(a.timestampIso || a.timestamp) === todayVet) || null;
       const mappedSubs = (subRes.data || []).map(mapSubstitutionRow);
       const aliasSet = new Set(effectiveIds);
       return {
@@ -1592,10 +1627,12 @@ export async function handleAsysAction(
       const uid = String(args[0] || body?.userId || '').trim();
       if (!uid) return { type: null, lastType: null, canClockIn: true, canClockOut: false };
 
+      const todayVet = getVenezuelaDateYmd();
       const aliases = await resolveUserIdentifiers(db, uid);
       let stateQuery = db
         .from('asistencias')
         .select('*')
+        .gte('timestamp', vetDayStartIso(todayVet))
         .order('timestamp', { ascending: false })
         .limit(1);
       stateQuery = aliases.length > 1
