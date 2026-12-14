@@ -18,10 +18,6 @@
     {
       "path": "/api/admin/lifecycle",
       "schedule": "0 4 * * *"
-    },
-    {
-      "path": "/api/asys/cron/night-close",
-      "schedule": "10 4 * * *"
     }
   ]
 }

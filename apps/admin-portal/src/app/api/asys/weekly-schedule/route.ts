@@ -493,7 +493,7 @@ export async function POST(req: NextRequest) {
             tipo: 'horario',
             prioridad: 'urgente',
             estado: 'pendiente',
-            enlace: '/asys',
+            enlace: '/asistencia',
             metadata: {
               popup: true,
               weeklySchedule: true,

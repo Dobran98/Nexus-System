@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@intranet/auth/server';
 import { getServiceSupabase, getUserRbacContext } from '@/lib/rbac';
+import { runAsysNightClose } from '@/lib/asys-night-close';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,11 +27,20 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: error.message }, { status: 500 });
       }
 
+      // Ejecutar también el Cierre Nocturno Automático de ASYS (sesiones abiertas de días anteriores sin inventar salida)
+      let asysNightClose: any = null;
+      try {
+        asysNightClose = await runAsysNightClose(serviceSb, 'Cron Nocturno VET', 14);
+      } catch (ncErr: any) {
+        console.warn('Advertencia en cierre nocturno ASYS desde cron lifecycle:', ncErr?.message || ncErr);
+      }
+
       return NextResponse.json({
         success: true,
         source: 'cron',
-        message: 'Purga nocturna y consolidación ejecutada satisfactoriamente',
+        message: 'Purga nocturna y cierre automático ASYS ejecutados satisfactoriamente',
         report: data,
+        asysNightClose,
       });
     }
 

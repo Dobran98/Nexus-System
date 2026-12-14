@@ -341,8 +341,8 @@ export function ModuleManualModal({ isOpen, onClose, initialModuleId = 'asys' }:
                     type="button"
                     onClick={() => { setSelectedModuleId(m.moduleId); setActiveTab('operator'); }}
                     className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${isSelected
-                        ? 'bg-blue-600 text-white shadow-md shadow-blue-900/30'
-                        : 'bg-slate-950/60 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800/80'
+                      ? 'bg-blue-600 text-white shadow-md shadow-blue-900/30'
+                      : 'bg-slate-950/60 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800/80'
                       }`}
                   >
                     <ModIcon className="w-3.5 h-3.5" />
@@ -491,4 +491,30 @@ export function ModuleManualModal({ isOpen, onClose, initialModuleId = 'asys' }:
                       {currentManual.bestPractices.map((bp, idx) => (
                         <div key={idx} className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 flex items-start gap-3 text-xs">
                           <Lightbulb className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                          <span classNam
+                          <span className="text-slate-200 leading-relaxed">{bp}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+              </div>
+            </>
+          )}
+
+          {/* Footer */}
+          <div className="px-6 py-4 bg-slate-950/80 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 shrink-0">
+            <span>Manuales actualizados a la versión institucional Nexus 2026.</span>
+            <button
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold transition-colors"
+            >
+              Cerrar Manual
+            </button>
+          </div>
+
+        </div>
+      </div>
+    </ModalPortal>
+  );
+}

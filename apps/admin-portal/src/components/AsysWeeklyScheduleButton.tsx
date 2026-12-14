@@ -581,7 +581,7 @@ export function AsysWeeklyScheduleButton() {
             onClick={() => setOpen(false)}
           >
             <div
-              className="relative w-full max-w-6xl max-h-[90vh] bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-100 my-auto"
+              className="relative w-full max-w-6xl max-h-[88vh] bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-100 my-auto"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Header */}
@@ -716,7 +716,7 @@ export function AsysWeeklyScheduleButton() {
             )}
 
             {/* Body */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
               {loading ? (
                 <div className="py-16 text-center text-slate-400 text-sm flex items-center justify-center gap-2">
                   <RefreshCw className="w-4 h-4 animate-spin text-sky-400" />
