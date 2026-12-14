@@ -100,7 +100,48 @@ window.confirmarIngresoOriana = function() {
   let tEmojis          = [];          // [{tipo, nombre, emoji}]
   let tDest            = [];          // [{chatId, frecuencia, activo}]
   let tInd             = [];          // [{indicador, modo}]
+  let gMetas           = [];          // [{modo, meta_diaria, variable_objetivo, unidad_label, activo}]
+  let gTgTemplates     = {};          // { MODO: templateObj }
+  let activeTgTemplate = null;
   let contadorCampanas = 0;
+
+  const VENEZUELA_ESTADOS = [
+    'AMAZONAS', 'ANZOÁTEGUI', 'APURE', 'ARAGUA', 'BARINAS', 'BOLÍVAR',
+    'CARABOBO', 'COJEDES', 'DELTA AMACURO', 'DISTRITO CAPITAL', 'FALCÓN',
+    'GUÁRICO', 'LA GUAIRA', 'LARA', 'MÉRIDA', 'MIRANDA', 'MONAGAS',
+    'NUEVA ESPARTA', 'PORTUGUESA', 'SUCRE', 'TÁCHIRA', 'TRUJILLO',
+    'YARACUY', 'ZULIA'
+  ];
+
+  const DEFAULT_TG_BLOCKS = [
+    { key: 'operador', label: 'Operador / Analista', emoji: '👤', visible: true },
+    { key: 'rol', label: 'Rol', emoji: '💼', visible: true },
+    { key: 'jornada', label: 'Jornada / Sede', emoji: '🕒', visible: true },
+    { key: 'fecha', label: 'Fecha de Reporte', emoji: '📅', visible: true },
+    { key: 'modo', label: 'Modo de Trabajo', emoji: '⚙️', visible: true },
+    { key: 'indicador', label: 'Indicador Macro', emoji: '🎯', visible: false },
+    { key: 'campana', label: 'Campaña / Actividad', emoji: '📌', visible: true },
+    { key: 'variables', label: 'Variables Personalizadas', emoji: '📊', visible: true },
+    { key: 'llamadas_efectivas', label: 'Llamadas Efectivas', emoji: '📞', visible: true },
+    { key: 'llamadas_totales', label: 'Llamadas Totales', emoji: '☎️', visible: true },
+    { key: 'efectividad_pct', label: '% Efectividad', emoji: '📈', visible: false },
+    { key: 'incidencias', label: 'Incidencias Abarcadas', emoji: '⚠️', visible: true },
+    { key: 'estados', label: 'Estados Abarcados', emoji: '🗺️', visible: true },
+    { key: 'detalles', label: 'Municipios / Detalles', emoji: '📝', visible: true }
+  ];
+
+  function getTodayVetYmd() {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Caracas',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(new Date());
+    } catch (e) {
+      return new Date().toISOString().split('T')[0];
+    }
+  }
 
   // Escape HTML para inyectar texto dinámico de forma segura
   function escHtml(s) {
@@ -241,9 +282,9 @@ window.confirmarIngresoOriana = function() {
     // Tema persistente
     if (localStorage.getItem('t') === 'l') document.body.classList.add('light-mode');
 
-    // Fechas de hoy en todos los date pickers
-    const hoy = new Date().toISOString().split('T')[0];
-    ['fechaReporte','exp-f1','exp-f2','dash-f1','dash-f2','word-f1','word-f2'].forEach(id => {
+    // Fechas de hoy (hora oficial Venezuela) en todos los date pickers
+    const hoy = getTodayVetYmd();
+    ['fechaReporte','exp-f1','exp-f2','dash-f1','dash-f2','word-f1','word-f2','semaforo-fecha'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = hoy;
     });
@@ -526,6 +567,12 @@ window.confirmarIngresoOriana = function() {
       tInd = await api.obtenerIndicadores();
       renderInd();
 
+      // Cargar Metas diarias por modo y Plantillas de personalización Telegram
+      await Promise.all([
+        loadMetasModos(),
+        loadTelegramTemplates()
+      ]);
+
       // Reiniciar formulario de reporte
       contadorCampanas = 0;
       document.getElementById('reportes-container').innerHTML = '';
@@ -761,15 +808,40 @@ window.confirmarIngresoOriana = function() {
           <input type="number" id="efectivas_${n}" min="0" placeholder="0">
         </div>
         <div class="form-group hidden" id="gd_${n}">
-          <label>Detalle</label>
+          <label>Detalle / Observaciones</label>
           <textarea id="detalle_${n}" rows="3" placeholder="Describa el detalle..."></textarea>
         </div>
         <div id="gv_${n}" class="hidden"></div>
+        <div id="math_badge_${n}" class="hidden" style="margin:-4px 0 12px 0;padding:8px 12px;border-radius:10px;font-size:12px;font-weight:700;"></div>
+        <div class="form-group hidden" id="ges_box_${n}">
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <span>Estados Abarcados (Selección Múltiple)</span>
+            <span style="display:flex;gap:6px;">
+              <button type="button" class="btn-mini" onclick="selectAllEstados(${n}, true)" style="font-size:11px;padding:2px 8px;">Todos (24)</button>
+              <button type="button" class="btn-mini" onclick="selectAllEstados(${n}, false)" style="font-size:11px;padding:2px 8px;color:var(--danger);">Limpiar</button>
+            </span>
+          </label>
+          <div class="ms-container">
+            <div class="ms-button" onclick="toggleMs('ms-estados-drop-${n}')">
+              <div style="display:flex;align-items:center;gap:8px;overflow:hidden;">
+                <span class="material-symbols-outlined" style="font-size:17px;color:var(--on-surface-variant);">map</span>
+                <span id="ms-estados-txt-${n}" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Seleccione estados...</span>
+              </div>
+              <span class="material-symbols-outlined">expand_more</span>
+            </div>
+            <div class="ms-dropdown" id="ms-estados-drop-${n}" style="max-height:240px;overflow-y:auto;padding:8px;">
+              <input type="text" class="free-text" placeholder="Buscar estado..." oninput="filterEstadosDrop(${n}, this.value)" style="width:100%;margin-bottom:6px;padding:6px 8px;font-size:12px;">
+              <div id="ms-estados-opts-${n}" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px;">
+                ${VENEZUELA_ESTADOS.map(est => `<label class="ms-option" data-est="${est}" style="font-size:12px;padding:4px 6px;"><input type="checkbox" value="${est}" onchange="syncEstadosValue(${n})"> ${est}</label>`).join('')}
+              </div>
+            </div>
+          </div>
+          <input type="hidden" id="estados_${n}" value="">
+        </div>
         <div id="gx_${n}" class="hidden">
           <div class="form-group" id="gt_${n}"><label>Llamadas Totales Realizadas</label><input type="number" id="totales_${n}" placeholder="0"></div>
           <div class="form-group" id="gi_${n}"><label>Cantidad de Incidencias Abarcadas</label><input type="number" id="incidencias_${n}" placeholder="0"></div>
-          <div class="form-group" id="ges_${n}"><label>Cantidad de Estados Abarcados</label><input type="text" id="estados_${n}"></div>
-          <div class="form-group" id="gm_${n}"><label>Cantidad de Municipios Abarcados</label><input type="text" id="municipios_${n}"></div>
+          <div class="form-group" id="gm_${n}"><label>Municipios Abarcados</label><input type="text" id="municipios_${n}"></div>
         </div>
       </div>`;
 
@@ -911,18 +983,33 @@ window.confirmarIngresoOriana = function() {
 
     // Modos con variables de evaluación personalizadas
     const gv = document.getElementById(`gv_${n}`);
+    const mathBadge = document.getElementById(`math_badge_${n}`);
+    const gesBox = document.getElementById(`ges_box_${n}`);
     gv.innerHTML = '';
     gv.classList.add('hidden');
+    if (mathBadge) { mathBadge.classList.add('hidden'); mathBadge.innerHTML = ''; }
+    if (gesBox) gesBox.classList.add('hidden');
 
     const varsCfg = (gVariables && gVariables[m]) || [];
     if (varsCfg.length > 0) {
       boxEfec.classList.add('hidden'); document.getElementById(ids.e).required = false;
       boxDet.classList.remove('hidden');
       boxGen.classList.add('hidden');
+      if (gesBox) gesBox.classList.remove('hidden');
       lblCamp.innerText = 'Campaña / Actividad';
       btnAddAct.classList.add('hidden');
       anFields.classList.add('hidden');
       gv.classList.remove('hidden');
+
+      let idxTot = -1, idxEf = -1, idxFal = -1;
+      varsCfg.forEach((vv, idx) => {
+        const vn = String(vv.variable || '').toLowerCase().trim();
+        if (vn === 'llamadas totales') idxTot = idx;
+        if (vn === 'llamadas efectivas') idxEf = idx;
+        if (vn === 'llamadas fallidas') idxFal = idx;
+      });
+      const hasCallsEquation = idxTot >= 0 && idxEf >= 0 && idxFal >= 0;
+
       varsCfg.forEach((vv, idx) => {
         const esNum = String(vv.tipo || 'NUMERO').toUpperCase() !== 'TEXTO';
         const oblig = vv.obligatorio === true;
@@ -930,11 +1017,19 @@ window.confirmarIngresoOriana = function() {
         const depNote = vv.padre ? ` <span style="color:var(--on-surface-variant);font-size:11px;">(depende de ${escHtml(vv.padre)})</span>` : '';
         const fg = document.createElement('div');
         fg.className = 'form-group';
+        const onInp = hasCallsEquation && (idx === idxTot || idx === idxEf || idx === idxFal)
+          ? ` oninput="syncCallsMath(${n}, ${idxTot}, ${idxEf}, ${idxFal}, ${idx})"`
+          : '';
         fg.innerHTML = `<label>${escHtml(vv.etiqueta || vv.variable)}${req}${depNote}</label>` + (esNum
-          ? `<input type="number" id="var_${n}_${idx}" min="0" placeholder="0">`
+          ? `<input type="number" id="var_${n}_${idx}" min="0" placeholder="0"${onInp}>`
           : `<input type="text" id="var_${n}_${idx}" class="free-text" placeholder="...">`);
         gv.appendChild(fg);
       });
+
+      if (hasCallsEquation && mathBadge) {
+        mathBadge.classList.remove('hidden');
+        syncCallsMath(n, idxTot, idxEf, idxFal, -1);
+      }
       return;
     }
 
@@ -948,17 +1043,17 @@ window.confirmarIngresoOriana = function() {
       dDesc.required   = true;
     } else if (v.includes('ESPECIAL') || v.includes('ESEQUIBO')) {
       boxDet.classList.remove('hidden'); document.getElementById(ids.d).required = true;
+      if (gesBox) gesBox.classList.remove('hidden');
     } else if (v.includes('ISSABEL') || v.includes('ISABELL')) {
       boxGen.classList.remove('hidden'); document.getElementById(ids.t).required = true;
       document.getElementById(`gt_${n}`).classList.remove('hidden');
       document.getElementById(`gi_${n}`).classList.add('hidden');
-      document.getElementById(`ges_${n}`).classList.add('hidden');
       document.getElementById(`gm_${n}`).classList.add('hidden');
     } else if (v.includes('1X10') || v.includes('INCIDENCIA')) {
       boxGen.classList.remove('hidden'); document.getElementById(ids.t).required = true;
       document.getElementById(`gt_${n}`).classList.remove('hidden');
       document.getElementById(`gi_${n}`).classList.remove('hidden');
-      document.getElementById(`ges_${n}`).classList.remove('hidden');
+      if (gesBox) gesBox.classList.remove('hidden');
       document.getElementById(`gm_${n}`).classList[v.includes('1X10') ? 'add' : 'remove']('hidden');
     }
   }
@@ -1034,6 +1129,20 @@ window.confirmarIngresoOriana = function() {
             if (!vv.padre) suma += num;  // solo las variables principales suman al total
           }
         }
+        // Validación estricta: Efectivas + Fallidas = Totales
+        if (
+          Object.prototype.hasOwnProperty.call(variablesObj, 'Llamadas Totales') &&
+          Object.prototype.hasOwnProperty.call(variablesObj, 'Llamadas Efectivas') &&
+          Object.prototype.hasOwnProperty.call(variablesObj, 'Llamadas Fallidas')
+        ) {
+          const vTot = Number(variablesObj['Llamadas Totales']) || 0;
+          const vEf = Number(variablesObj['Llamadas Efectivas']) || 0;
+          const vFal = Number(variablesObj['Llamadas Fallidas']) || 0;
+          if (vEf + vFal !== vTot) {
+            toast.error(`Registro ${n}: Llamadas Efectivas (${vEf}) + Fallidas (${vFal}) = ${vEf + vFal}, debe ser igual a Totales (${vTot}).`);
+            return;
+          }
+        }
         efecFinal = suma;
         totFinal = 0;
       } else if (isAn) {
@@ -1058,10 +1167,8 @@ window.confirmarIngresoOriana = function() {
 
     if (regs.length === 0) return toast.error('No hay registros para reportar.');
 
-    const dobleTurno = document.getElementById('chk-todoeldia').checked;
-    
-    // Almacenar el payload temporalmente
-    reportPendingPayload = { registros: regs, todoElDia: dobleTurno, rol: cUser.r, turnoUsuario: cUser.t };
+    // Almacenar el payload temporalmente (sin doble turno: jornadas fijas Esequibo 9-4 / VP 8-6)
+    reportPendingPayload = { registros: regs, todoElDia: false, rol: cUser.r, turnoUsuario: cUser.t };
 
     // Iniciar y mostrar overlay de countdown
     iniciarCountdownEnvio();
@@ -1124,7 +1231,7 @@ window.confirmarIngresoOriana = function() {
           cbTodoElDia.dispatchEvent(new Event('change'));
         }
         iniciarFormulario();
-        document.getElementById('fechaReporte').value = new Date().toISOString().split('T')[0];
+        document.getElementById('fechaReporte').value = getTodayVetYmd();
       } else {
         toast.error(res.message);
       }
@@ -1179,6 +1286,42 @@ window.confirmarIngresoOriana = function() {
           varsCard.style.display = 'none';
         }
       }
+
+      // Barras de progreso de Metas por Modo
+      const metasCard = document.getElementById('dash-metas-card');
+      const metasList = document.getElementById('dash-metas-list');
+      const metasSub  = document.getElementById('dash-metas-subtitle');
+      if (metasCard && metasList) {
+        const list = Array.isArray(res.metasProgreso) ? res.metasProgreso : [];
+        if (list.length > 0) {
+          metasCard.style.display = '';
+          if (metasSub) metasSub.innerText = `Evaluado sobre ${res.diasHabiles || 1} día(s) hábil(es) del rango seleccionado`;
+          metasList.innerHTML = list.map(mt => {
+            const pctClamped = Math.min(100, Math.max(0, mt.pct));
+            const barColor = mt.pct >= 100 ? '#10b981' : (mt.pct >= 70 ? '#f59e0b' : '#ef4444');
+            return `
+              <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:12px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+                  <div>
+                    <b style="font-size:13px;">${escHtml(mt.modo)}</b>
+                    <span style="font-size:11px;color:var(--on-surface-variant);margin-left:6px;">(${escHtml(mt.variableObjetivo)})</span>
+                  </div>
+                  <div style="font-size:12px;font-weight:700;color:${barColor};">
+                    ${mt.actual} / ${mt.metaPeriodo} ${escHtml(mt.unidadLabel)} (${mt.pct}%)
+                  </div>
+                </div>
+                <div style="height:8px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;">
+                  <div style="height:100%;width:${pctClamped}%;background:${barColor};transition:width 0.35s ease;border-radius:999px;"></div>
+                </div>
+              </div>`;
+          }).join('');
+        } else {
+          metasCard.style.display = 'none';
+        }
+      }
+
+      // Actualizar Semáforo ASYS ↔ Oriana
+      loadSemaforoCumplimiento();
     } catch (e) {
       document.getElementById('loader-dash').style.display = 'none';
       tb.innerHTML = '<tr><td colspan="3" style="color:red;text-align:center;">Error al cargar datos</td></tr>';
@@ -1702,12 +1845,506 @@ window.confirmarIngresoOriana = function() {
         a.href   = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,' + r.base64;
         a.download = r.filename;
         a.click();
-        toast.success('Descarga de Excel iniciada correctamente.');
+        toast.success(`Excel multi-pestaña descargado (${r.sheetsCount || 1} pestañas · ${r.totalRows || 0} registros).`);
       } else {
         toast.error(r.message);
       }
     } catch (e) {
       b.disabled = false; b.innerText = 'Generar Excel Completo';
       toast.error('Error al exportar base de datos.');
+    }
+  }
+
+  // ─── MULTI-SELECT ESTADOS DE VENEZUELA & ECUACIÓN DE LLAMADAS ──────────────
+  function syncEstadosValue(n) {
+    const cbs = Array.from(document.querySelectorAll(`#ms-estados-opts-${n} input[type="checkbox"]:checked`));
+    const vals = cbs.map(cb => cb.value);
+    const hidden = document.getElementById(`estados_${n}`);
+    const txt = document.getElementById(`ms-estados-txt-${n}`);
+    if (hidden) hidden.value = vals.join(', ');
+    if (txt) {
+      if (vals.length === 0) {
+        txt.innerText = 'Seleccione estados...';
+        txt.style.color = '';
+        txt.style.fontWeight = 'normal';
+      } else if (vals.length <= 3) {
+        txt.innerText = vals.join(', ');
+        txt.style.color = 'var(--primary)';
+        txt.style.fontWeight = '700';
+      } else {
+        txt.innerText = `${vals.length} estados seleccionados (${vals.slice(0, 2).join(', ')}...)`;
+        txt.style.color = 'var(--primary)';
+        txt.style.fontWeight = '700';
+      }
+    }
+  }
+
+  function selectAllEstados(n, checked) {
+    document.querySelectorAll(`#ms-estados-opts-${n} input[type="checkbox"]`).forEach(cb => {
+      cb.checked = checked;
+    });
+    syncEstadosValue(n);
+  }
+
+  function filterEstadosDrop(n, q) {
+    const low = String(q || '').trim().toUpperCase();
+    document.querySelectorAll(`#ms-estados-opts-${n} label`).forEach(lbl => {
+      const est = String(lbl.getAttribute('data-est') || '').toUpperCase();
+      lbl.style.display = (!low || est.includes(low)) ? '' : 'none';
+    });
+  }
+
+  function syncCallsMath(n, idxTot, idxEf, idxFal, changedIdx) {
+    const elTot = document.getElementById(`var_${n}_${idxTot}`);
+    const elEf  = document.getElementById(`var_${n}_${idxEf}`);
+    const elFal = document.getElementById(`var_${n}_${idxFal}`);
+    const badge = document.getElementById(`math_badge_${n}`);
+    if (!elTot || !elEf || !elFal || !badge) return;
+
+    const rawTot = elTot.value.trim();
+    const rawEf  = elEf.value.trim();
+    const rawFal = elFal.value.trim();
+
+    let tot = parseInt(rawTot) || 0;
+    let ef  = parseInt(rawEf) || 0;
+    let fal = parseInt(rawFal) || 0;
+
+    // Auto-calcular Fallidas cuando el usuario escribe Totales o Efectivas
+    if ((changedIdx === idxTot || changedIdx === idxEf) && rawTot !== '' && rawEf !== '') {
+      if (tot >= ef) {
+        fal = tot - ef;
+        elFal.value = String(fal);
+      }
+    } else if (changedIdx === idxFal && rawEf !== '' && rawFal !== '' && rawTot === '') {
+      tot = ef + fal;
+      elTot.value = String(tot);
+    }
+
+    if (rawTot === '' && rawEf === '' && rawFal === '') {
+      badge.style.background = 'rgba(59,130,246,0.1)';
+      badge.style.border = '1px solid rgba(59,130,246,0.25)';
+      badge.style.color = '#93c5fd';
+      badge.innerHTML = 'ℹ️ Regla matemática activa: <b>Llamadas Efectivas + Llamadas Fallidas = Llamadas Totales</b>.';
+      return;
+    }
+
+    if (ef + fal === tot) {
+      const pct = tot > 0 ? Math.round((ef / tot) * 1000) / 10 : 0;
+      badge.style.background = 'rgba(16,185,129,0.12)';
+      badge.style.border = '1px solid rgba(16,185,129,0.35)';
+      badge.style.color = '#6ee7b7';
+      badge.innerHTML = `✅ Cuadra exacto: <b>${ef}</b> Efectivas + <b>${fal}</b> Fallidas = <b>${tot}</b> Totales (Efectividad: <b>${pct}%</b>)`;
+    } else {
+      const diff = (ef + fal) - tot;
+      badge.style.background = 'rgba(239,68,68,0.14)';
+      badge.style.border = '1px solid rgba(239,68,68,0.4)';
+      badge.style.color = '#fca5a5';
+      badge.innerHTML = `⛔ No cuadra: Efectivas (${ef}) + Fallidas (${fal}) = <b>${ef + fal}</b>, pero Totales es <b>${tot}</b> (diferencia: ${diff > 0 ? '+' + diff : diff}). Corrija antes de guardar.`;
+    }
+  }
+
+  // ─── SEMÁFORO EN VIVO ASYS ↔ ORIANA ────────────────────────────────────────
+  async function loadSemaforoCumplimiento() {
+    const fechaInput = document.getElementById('semaforo-fecha');
+    const fecha = (fechaInput && fechaInput.value) || getTodayVetYmd();
+    if (fechaInput && !fechaInput.value) fechaInput.value = fecha;
+
+    const kpisEl = document.getElementById('semaforo-kpis');
+    const pendEl = document.getElementById('semaforo-pendientes');
+    const okEl   = document.getElementById('semaforo-cumplieron');
+    const extEl  = document.getElementById('semaforo-extra');
+    if (!pendEl || !okEl) return;
+
+    pendEl.innerHTML = '<span class="muted">Consultando ASYS y Oriana...</span>';
+    okEl.innerHTML   = '<span class="muted">Consultando...</span>';
+
+    try {
+      const res = await api.obtenerSemaforoCumplimiento(fecha);
+      if (!res || !res.success) {
+        pendEl.innerHTML = '<span style="color:#fca5a5;">No se pudo calcular el cruce.</span>';
+        return;
+      }
+      const r = res.resumen || {};
+      const pctColor = r.pctCumplimiento >= 90 ? '#34d399' : (r.pctCumplimiento >= 60 ? '#fbbf24' : '#f87171');
+      if (kpisEl) {
+        kpisEl.innerHTML = `
+          <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:10px 12px;">
+            <div style="font-size:11px;color:var(--on-surface-variant);">Presentes en ASYS</div>
+            <div style="font-size:22px;font-weight:800;color:#fff;">${r.totalPresentesAsys || 0}</div>
+          </div>
+          <div style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.25);border-radius:12px;padding:10px 12px;">
+            <div style="font-size:11px;color:#6ee7b7;">Ya Reportaron</div>
+            <div style="font-size:22px;font-weight:800;color:#34d399;">${r.cumplieron || 0}</div>
+          </div>
+          <div style="background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.25);border-radius:12px;padding:10px 12px;">
+            <div style="font-size:11px;color:#fca5a5;">Pendientes</div>
+            <div style="font-size:22px;font-weight:800;color:#f87171;">${r.pendientes || 0}</div>
+          </div>
+          <div style="background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.25);border-radius:12px;padding:10px 12px;">
+            <div style="font-size:11px;color:#93c5fd;">% Cumplimiento</div>
+            <div style="font-size:22px;font-weight:800;color:${pctColor};">${r.pctCumplimiento || 0}%</div>
+          </div>`;
+      }
+
+      const cntPend = document.getElementById('sem-cnt-pend');
+      const cntOk   = document.getElementById('sem-cnt-ok');
+      if (cntPend) cntPend.innerText = String((res.pendientes || []).length);
+      if (cntOk)   cntOk.innerText   = String((res.cumplieron || []).length);
+
+      pendEl.innerHTML = (res.pendientes || []).length === 0
+        ? '<span style="color:#6ee7b7;">🎉 ¡Todos los operadores presentes en ASYS ya entregaron su reporte!</span>'
+        : res.pendientes.map(p => `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(239,68,68,0.2);">
+              <div>
+                <b style="color:#fff;">${escHtml(p.nombre)}</b>
+                <div style="font-size:11px;color:var(--on-surface-variant);">${escHtml(p.sedeHorario)} · Entrada: ${escHtml(p.horaEntradaAsys)}</div>
+              </div>
+              <span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(239,68,68,0.2);color:#fca5a5;">Salida ${escHtml(p.horaSalidaOficial)}</span>
+            </div>`).join('');
+
+      okEl.innerHTML = (res.cumplieron || []).length === 0
+        ? '<span class="muted">Aún no hay reportes registrados hoy.</span>'
+        : res.cumplieron.map(c => `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(16,185,129,0.2);">
+              <div>
+                <b style="color:#fff;">${escHtml(c.nombre)}</b>
+                <div style="font-size:11px;color:var(--on-surface-variant);">${escHtml(c.modosReportados)} · ${c.reportesHoy} rep. (${escHtml(c.horaUltimoReporte)})</div>
+              </div>
+              <span style="font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(16,185,129,0.2);color:#6ee7b7;">OK</span>
+            </div>`).join('');
+
+      if (extEl) {
+        const extras = res.sinEntradaConReporte || [];
+        extEl.innerHTML = extras.length > 0
+          ? `ℹ️ <b>${extras.length} persona(s)</b> enviaron reporte en Oriana sin entrada en ASYS hoy: ${extras.map(e => escHtml(e.nombre)).join(', ')}.`
+          : '';
+      }
+    } catch (err) {
+      pendEl.innerHTML = '<span style="color:#fca5a5;">Error consultando cruce ASYS ↔ Oriana.</span>';
+    }
+  }
+
+  // ─── METAS DIARIAS POR MODO ────────────────────────────────────────────────
+  async function loadMetasModos() {
+    const container = document.getElementById('metas-list-container');
+    if (!container) return;
+    try {
+      const saved = await api.obtenerMetasModos();
+      const mapSaved = {};
+      (Array.isArray(saved) ? saved : []).forEach(m => {
+        if (m && m.modo) mapSaved[String(m.modo).trim().toUpperCase()] = m;
+      });
+      const modos = Object.keys(gConfig || {});
+      gMetas = modos.map(modo => {
+        const prev = mapSaved[modo.toUpperCase()];
+        return {
+          modo,
+          meta_diaria: prev ? Number(prev.meta_diaria || 0) : 0,
+          variable_objetivo: prev ? String(prev.variable_objetivo || '') : '',
+          unidad_label: prev ? String(prev.unidad_label || 'unidades') : 'unidades',
+          activo: prev ? (prev.activo !== false) : false
+        };
+      });
+      renderMetasModos();
+    } catch (e) {
+      console.warn('Error cargando metas:', e);
+    }
+  }
+
+  function renderMetasModos() {
+    const container = document.getElementById('metas-list-container');
+    if (!container) return;
+    if (!gMetas.length) {
+      container.innerHTML = '<span class="muted" style="font-size:12px;">Sin modos configurados.</span>';
+      return;
+    }
+    container.innerHTML = gMetas.map((mt, idx) => {
+      const vars = (gVariables && gVariables[mt.modo]) || [];
+      const varOptions = [
+        `<option value="" ${!mt.variable_objetivo ? 'selected' : ''}>Efectivas / Principal</option>`,
+        `<option value="__REGISTROS__" ${mt.variable_objetivo === '__REGISTROS__' ? 'selected' : ''}>Cantidad de Reportes</option>`,
+        ...vars.map(v => `<option value="${escHtml(v.variable)}" ${mt.variable_objetivo === v.variable ? 'selected' : ''}>Variable: ${escHtml(v.etiqueta || v.variable)}</option>`)
+      ].join('');
+      return `
+        <div style="display:grid;grid-template-columns:1.3fr 90px 1.1fr 110px;gap:8px;align-items:center;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);">
+          <div style="font-size:12px;font-weight:700;color:#e2e8f0;">${escHtml(mt.modo)}</div>
+          <input type="number" min="0" value="${mt.meta_diaria || ''}" placeholder="Meta/día"
+            oninput="gMetas[${idx}].meta_diaria=Number(this.value)||0;gMetas[${idx}].activo=(Number(this.value)||0)>0;"
+            style="padding:6px 8px;font-size:12px;">
+          <select onchange="gMetas[${idx}].variable_objetivo=this.value;" style="padding:6px 8px;font-size:12px;">
+            ${varOptions}
+          </select>
+          <input type="text" class="free-text" value="${escHtml(mt.unidad_label)}" placeholder="unidad"
+            oninput="gMetas[${idx}].unidad_label=this.value;"
+            style="padding:6px 8px;font-size:12px;">
+        </div>`;
+    }).join('');
+  }
+
+  async function saveMetasModos() {
+    const msg = document.getElementById('metas-msg');
+    if (msg) msg.innerText = 'Guardando metas...';
+    try {
+      const r = await api.guardarMetasModos(gMetas, cUser.n || cUser.u || 'Admin');
+      if (r.success) {
+        toast.success(r.message);
+        if (msg) { msg.style.color = '#6ee7b7'; msg.innerText = r.message; }
+      } else {
+        toast.error(r.message);
+        if (msg) { msg.style.color = '#fca5a5'; msg.innerText = r.message; }
+      }
+    } catch (e) {
+      toast.error('Error guardando metas diarias.');
+      if (msg) { msg.style.color = '#fca5a5'; msg.innerText = 'Error al guardar metas.'; }
+    }
+  }
+
+  // ─── PERSONALIZADOR COMPLETO DE MENSAJES TELEGRAM POR MODO ─────────────────
+  function normalizeClientTgTpl(raw, modo) {
+    const baseBlocks = (Array.isArray(raw && raw.bloques_orden) && raw.bloques_orden.length > 0)
+      ? raw.bloques_orden
+      : DEFAULT_TG_BLOCKS;
+    const seen = new Set();
+    const merged = [];
+    baseBlocks.forEach(b => {
+      if (!b || !b.key) return;
+      const def = DEFAULT_TG_BLOCKS.find(d => d.key === b.key);
+      seen.add(b.key);
+      merged.push({
+        key: b.key,
+        label: b.label || (def ? def.label : b.key),
+        emoji: b.emoji !== undefined ? b.emoji : (def ? def.emoji : '🔹'),
+        visible: b.visible !== false
+      });
+    });
+    DEFAULT_TG_BLOCKS.forEach(def => {
+      if (!seen.has(def.key)) merged.push(Object.assign({}, def));
+    });
+    return {
+      modo: modo || (raw && raw.modo) || '__DEFAULT__',
+      enviar_telegram: raw ? (raw.enviar_telegram !== false) : true,
+      titulo_personalizado: raw ? String(raw.titulo_personalizado || '') : '',
+      mostrar_header: raw ? (raw.mostrar_header !== false) : true,
+      mostrar_pie: raw ? (raw.mostrar_pie !== false) : true,
+      texto_pie: raw ? String(raw.texto_pie || '') : '',
+      bloques_orden: merged,
+      variables_ocultas: Array.isArray(raw && raw.variables_ocultas) ? [...raw.variables_ocultas] : []
+    };
+  }
+
+  async function loadTelegramTemplates() {
+    const sel = document.getElementById('tg-tpl-modo-select');
+    if (!sel) return;
+    try {
+      const list = await api.obtenerPlantillasTelegram();
+      gTgTemplates = {};
+      (Array.isArray(list) ? list : []).forEach(t => {
+        if (t && t.modo) {
+          gTgTemplates[t.modo] = normalizeClientTgTpl(t, t.modo);
+        }
+      });
+      if (!gTgTemplates['__DEFAULT__']) {
+        gTgTemplates['__DEFAULT__'] = normalizeClientTgTpl({}, '__DEFAULT__');
+      }
+      const prevVal = sel.value || '__DEFAULT__';
+      sel.innerHTML = '<option value="__DEFAULT__">🌐 Plantilla General (Por Defecto)</option>';
+      Object.keys(gConfig || {}).forEach(m => {
+        const tpl = gTgTemplates[m];
+        const statusTag = tpl ? (tpl.enviar_telegram ? ' [Personalizado]' : ' [🔇 Oculto en Telegram]') : '';
+        sel.add(new Option(`${m}${statusTag}`, m));
+      });
+      if (Array.from(sel.options).some(o => o.value === prevVal)) sel.value = prevVal;
+      handleTgTplModeChange();
+    } catch (e) {
+      console.warn('Error cargando plantillas Telegram:', e);
+    }
+  }
+
+  function handleTgTplModeChange() {
+    const sel = document.getElementById('tg-tpl-modo-select');
+    if (!sel) return;
+    const modo = sel.value || '__DEFAULT__';
+    const base = gTgTemplates[modo] || gTgTemplates['__DEFAULT__'] || {};
+    activeTgTemplate = normalizeClientTgTpl(JSON.parse(JSON.stringify(base)), modo);
+
+    const chkEnv = document.getElementById('tg-tpl-enviar');
+    const chkHdr = document.getElementById('tg-tpl-header');
+    const chkPie = document.getElementById('tg-tpl-pie');
+    const inpTit = document.getElementById('tg-tpl-titulo');
+    const inpPie = document.getElementById('tg-tpl-texto-pie');
+    if (chkEnv) chkEnv.checked = activeTgTemplate.enviar_telegram !== false;
+    if (chkHdr) chkHdr.checked = activeTgTemplate.mostrar_header !== false;
+    if (chkPie) chkPie.checked = activeTgTemplate.mostrar_pie !== false;
+    if (inpTit) inpTit.value = activeTgTemplate.titulo_personalizado || '';
+    if (inpPie) inpPie.value = activeTgTemplate.texto_pie || '';
+
+    renderTgTplVarsChecks();
+    renderTgTplBlocks();
+    updateTgTplStateAndPreview();
+  }
+
+  function renderTgTplVarsChecks() {
+    const box = document.getElementById('tg-tpl-vars-box');
+    const list = document.getElementById('tg-tpl-vars-checks');
+    if (!box || !list || !activeTgTemplate) return;
+    const modo = activeTgTemplate.modo;
+    const vars = (modo !== '__DEFAULT__' && gVariables && gVariables[modo]) ? gVariables[modo] : [];
+    if (vars.length === 0) {
+      box.classList.add('hidden');
+      list.innerHTML = '';
+      return;
+    }
+    box.classList.remove('hidden');
+    const hiddenSet = new Set((activeTgTemplate.variables_ocultas || []).map(v => v.toLowerCase()));
+    list.innerHTML = vars.map(v => {
+      const isVisible = !hiddenSet.has(String(v.variable).toLowerCase());
+      return `<label style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.1);font-size:12px;cursor:pointer;">
+        <input type="checkbox" ${isVisible ? 'checked' : ''} onchange="toggleTgTplHiddenVar('${escHtml(v.variable)}', this.checked)">
+        ${escHtml(v.etiqueta || v.variable)}
+      </label>`;
+    }).join('');
+  }
+
+  function toggleTgTplHiddenVar(varName, isVisible) {
+    if (!activeTgTemplate) return;
+    const set = new Set(activeTgTemplate.variables_ocultas || []);
+    if (isVisible) set.delete(varName);
+    else set.add(varName);
+    activeTgTemplate.variables_ocultas = Array.from(set);
+    renderTgLivePreview();
+  }
+
+  function moveTgBlock(idx, delta) {
+    if (!activeTgTemplate) return;
+    const arr = activeTgTemplate.bloques_orden;
+    const target = idx + delta;
+    if (target < 0 || target >= arr.length) return;
+    const tmp = arr[idx];
+    arr[idx] = arr[target];
+    arr[target] = tmp;
+    renderTgTplBlocks();
+    renderTgLivePreview();
+  }
+
+  function renderTgTplBlocks() {
+    const c = document.getElementById('tg-tpl-blocks-list');
+    if (!c || !activeTgTemplate) return;
+    c.innerHTML = activeTgTemplate.bloques_orden.map((b, i) => `
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 8px;border-radius:8px;background:rgba(15,23,42,0.5);border:1px solid rgba(255,255,255,0.08);opacity:${b.visible ? '1' : '0.55'};">
+        <button type="button" class="btn-mini" onclick="moveTgBlock(${i}, -1)" ${i === 0 ? 'disabled' : ''} title="Subir">↑</button>
+        <button type="button" class="btn-mini" onclick="moveTgBlock(${i}, 1)" ${i === activeTgTemplate.bloques_orden.length - 1 ? 'disabled' : ''} title="Bajar">↓</button>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;min-width:85px;">
+          <input type="checkbox" ${b.visible ? 'checked' : ''} onchange="activeTgTemplate.bloques_orden[${i}].visible=this.checked;renderTgTplBlocks();renderTgLivePreview();">
+          ${b.visible ? 'Visible' : 'Oculto'}
+        </label>
+        <input type="text" class="free-text" value="${escHtml(b.emoji)}" oninput="activeTgTemplate.bloques_orden[${i}].emoji=this.value;renderTgLivePreview();" style="width:46px;text-align:center;padding:4px;font-size:13px;" title="Emoji">
+        <input type="text" class="free-text" value="${escHtml(b.label)}" oninput="activeTgTemplate.bloques_orden[${i}].label=this.value;renderTgLivePreview();" style="flex:1;min-width:140px;padding:4px 8px;font-size:12px;" title="Etiqueta">
+        <span style="font-size:10px;color:var(--on-surface-variant);font-family:monospace;">${escHtml(b.key)}</span>
+      </div>`).join('');
+  }
+
+  function updateTgTplStateAndPreview() {
+    if (!activeTgTemplate) return;
+    const chkEnv = document.getElementById('tg-tpl-enviar');
+    const chkHdr = document.getElementById('tg-tpl-header');
+    const chkPie = document.getElementById('tg-tpl-pie');
+    const inpTit = document.getElementById('tg-tpl-titulo');
+    const inpPie = document.getElementById('tg-tpl-texto-pie');
+    activeTgTemplate.enviar_telegram = chkEnv ? chkEnv.checked : true;
+    activeTgTemplate.mostrar_header  = chkHdr ? chkHdr.checked : true;
+    activeTgTemplate.mostrar_pie     = chkPie ? chkPie.checked : true;
+    activeTgTemplate.titulo_personalizado = inpTit ? inpTit.value.trim() : '';
+    activeTgTemplate.texto_pie = inpPie ? inpPie.value.trim() : '';
+
+    const banner = document.getElementById('tg-tpl-suppressed-banner');
+    const box = document.getElementById('tg-tpl-details-box');
+    if (banner && box) {
+      if (activeTgTemplate.enviar_telegram) {
+        banner.classList.add('hidden');
+        box.classList.remove('hidden');
+      } else {
+        banner.classList.remove('hidden');
+        box.classList.add('hidden');
+      }
+    }
+    renderTgLivePreview();
+  }
+
+  function renderTgLivePreview() {
+    const pre = document.getElementById('tg-tpl-preview');
+    if (!pre || !activeTgTemplate) return;
+    if (!activeTgTemplate.enviar_telegram) {
+      pre.textContent = '🔇 Sin emisión a Telegram para este modo.';
+      return;
+    }
+    const modoDemo = activeTgTemplate.modo === '__DEFAULT__' ? 'LLAMADA' : activeTgTemplate.modo;
+    const varsDemo = (gVariables && gVariables[modoDemo]) || [];
+    const hiddenSet = new Set((activeTgTemplate.variables_ocultas || []).map(v => v.toLowerCase()));
+    const headerKeys = new Set(['operador', 'rol', 'jornada', 'fecha']);
+    const lines = [];
+
+    if (activeTgTemplate.mostrar_header) {
+      lines.push(`📊 ${activeTgTemplate.titulo_personalizado || 'REPORTE DE OPERATIVIDAD'} 📊`);
+      lines.push('➖➖➖➖➖➖➖➖➖➖');
+    }
+    activeTgTemplate.bloques_orden.filter(b => headerKeys.has(b.key) && b.visible).forEach(b => {
+      const em = b.emoji ? b.emoji + ' ' : '';
+      if (b.key === 'operador') lines.push(`${em}${b.label}: Operador Ejemplo`);
+      if (b.key === 'rol') lines.push(`${em}${b.label}: Analista - Operador`);
+      if (b.key === 'jornada') lines.push(`${em}${b.label}: ESEQUIBO (9:00 AM - 4:00 PM)`);
+      if (b.key === 'fecha') lines.push(`${em}${b.label}: ${getTodayVetYmd()}`);
+    });
+    if (activeTgTemplate.mostrar_header || lines.length > 0) lines.push('➖➖➖➖➖➖➖➖➖➖\n');
+
+    activeTgTemplate.bloques_orden.filter(b => !headerKeys.has(b.key) && b.visible).forEach(b => {
+      const em = b.emoji ? b.emoji + ' ' : '';
+      if (b.key === 'modo') lines.push(`🔹 ${b.label.toUpperCase()}: ${modoDemo}`);
+      else if (b.key === 'indicador') lines.push(`   ${em}${b.label}: INDICADOR ASOCIADO`);
+      else if (b.key === 'campana') lines.push(`   ${em}${b.label}: CAMPAÑA EJEMPLO`);
+      else if (b.key === 'variables') {
+        if (varsDemo.length > 0) {
+          varsDemo.forEach(v => {
+            if (hiddenSet.has(String(v.variable).toLowerCase())) return;
+            lines.push(`${v.padre ? '      └' : '   📊'} ${v.etiqueta || v.variable}: 120`);
+          });
+        } else {
+          lines.push(`   📊 Variable Ejemplo: 45`);
+        }
+      }
+      else if (b.key === 'llamadas_efectivas' && varsDemo.length === 0) lines.push(`   ${em}${b.label}: 42`);
+      else if (b.key === 'llamadas_totales' && varsDemo.length === 0) lines.push(`   ${em}${b.label}: 180`);
+      else if (b.key === 'efectividad_pct') lines.push(`   ${em}${b.label}: 23.3%`);
+      else if (b.key === 'incidencias' && varsDemo.length === 0) lines.push(`   ${em}${b.label}: 5`);
+      else if (b.key === 'estados') lines.push(`   ${em}${b.label}: CARABOBO, LARA, MIRANDA`);
+      else if (b.key === 'detalles') lines.push(`   ${em}${b.label}: Jornada completada sin novedades`);
+    });
+
+    if (activeTgTemplate.mostrar_pie) {
+      lines.push('\n➖➖➖➖➖➖➖➖➖➖');
+      lines.push('📋 TOTAL ACTIVIDADES REPORTADAS: 1');
+      if (activeTgTemplate.texto_pie) lines.push(`\n${activeTgTemplate.texto_pie}`);
+    }
+    pre.textContent = lines.join('\n');
+  }
+
+  async function saveTgTemplate() {
+    if (!activeTgTemplate) return;
+    updateTgTplStateAndPreview();
+    const msg = document.getElementById('tg-tpl-msg');
+    if (msg) msg.innerText = 'Guardando personalización...';
+    try {
+      const r = await api.guardarPlantillaTelegram(activeTgTemplate, cUser.n || cUser.u || 'Admin');
+      if (r.success) {
+        gTgTemplates[activeTgTemplate.modo] = normalizeClientTgTpl(r.template || activeTgTemplate, activeTgTemplate.modo);
+        toast.success(r.message);
+        if (msg) { msg.style.color = '#6ee7b7'; msg.innerText = r.message; }
+        await loadTelegramTemplates();
+      } else {
+        toast.error(r.message);
+        if (msg) { msg.style.color = '#fca5a5'; msg.innerText = r.message; }
+      }
+    } catch (e) {
+      toast.error('Error guardando personalización de Telegram.');
+      if (msg) { msg.style.color = '#fca5a5'; msg.innerText = 'Error al guardar.'; }
     }
   }

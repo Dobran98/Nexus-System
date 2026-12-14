@@ -4,9 +4,65 @@ import {
   enviarTelegramDirectoDetallado,
   encolarMensajeTelegram,
   construirMensajeTelegram,
+  normalizeTelegramTemplate,
+  DEFAULT_TELEGRAM_BLOCKS,
+  TelegramModeTemplate,
   escapeHtml
 } from './oriana-telegram';
+import { buildXlsxUint8Array, ExcelSheet } from './excelExport';
 import { recordErrorLog } from './errorLogger';
+
+const VET_TZ = 'America/Caracas';
+
+function getTodayVetYmd(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: VET_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function getMondayOfYmd(ymd: string): string {
+  const [y, m, d] = ymd.split('-').map((n) => parseInt(n, 10));
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1, 12, 0, 0));
+  const dow = dt.getUTCDay(); // 0=Sun..6=Sat
+  const diff = dow === 0 ? -6 : 1 - dow;
+  dt.setUTCDate(dt.getUTCDate() + diff);
+  return dt.toISOString().slice(0, 10);
+}
+
+function formatVetTime(iso: string): string {
+  try {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return '';
+    return new Intl.DateTimeFormat('es-VE', {
+      timeZone: VET_TZ,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(dt);
+  } catch {
+    return '';
+  }
+}
+
+function countBusinessDaysInclusive(startYmd: string, endYmd: string): number {
+  if (!startYmd || !endYmd || endYmd < startYmd) return 1;
+  const [sy, sm, sd] = startYmd.split('-').map(Number);
+  const [ey, em, ed] = endYmd.split('-').map(Number);
+  const cur = new Date(Date.UTC(sy, sm - 1, sd, 12, 0, 0));
+  const end = new Date(Date.UTC(ey, em - 1, ed, 12, 0, 0));
+  let count = 0;
+  let guard = 0;
+  while (cur <= end && guard < 400) {
+    const dow = cur.getUTCDay();
+    if (dow >= 1 && dow <= 5) count++;
+    cur.setUTCDate(cur.getUTCDate() + 1);
+    guard++;
+  }
+  return Math.max(1, count);
+}
 
 function hashSHA256(texto: string): string {
   return crypto.createHash('sha256').update(String(texto).trim()).digest('hex');
@@ -209,7 +265,8 @@ export async function handleOrianaAction(
     case 'obtenerListaUsuarios': {
       const { data, error } = await db
         .from('usuarios')
-        .select('usuario, nombre_apellido')
+        .select('usuario, nombre_apellido, estado')
+        .neq('estado', 'Inactivo')
         .order('nombre_apellido', { ascending: true });
 
       if (error) throw error;
@@ -262,6 +319,27 @@ export async function handleOrianaAction(
         }
       }
 
+      // Validación matemática estricta en servidor: Efectivas + Fallidas = Totales (si el modo usa esas variables)
+      for (const d of regs) {
+        if (d.variables && typeof d.variables === 'object') {
+          const v = d.variables;
+          const hasTot = Object.prototype.hasOwnProperty.call(v, 'Llamadas Totales');
+          const hasEf = Object.prototype.hasOwnProperty.call(v, 'Llamadas Efectivas');
+          const hasFal = Object.prototype.hasOwnProperty.call(v, 'Llamadas Fallidas');
+          if (hasTot && hasEf && hasFal) {
+            const tot = Number(v['Llamadas Totales']) || 0;
+            const ef = Number(v['Llamadas Efectivas']) || 0;
+            const fal = Number(v['Llamadas Fallidas']) || 0;
+            if (ef + fal !== tot) {
+              return {
+                success: false,
+                message: `⛔ Inconsistencia matemática en "${d.modo}": Llamadas Efectivas (${ef}) + Llamadas Fallidas (${fal}) = ${ef + fal}, pero Llamadas Totales es ${tot}. Deben coincidir exactamente.`
+              };
+            }
+          }
+        }
+      }
+
       // Preparar filas
       const nowIso = new Date().toISOString();
       const rowsToInsert = regs.map((d: any) => {
@@ -297,8 +375,9 @@ export async function handleOrianaAction(
       const { error: insertErr } = await db.from('registros').insert(rowsToInsert);
       if (insertErr) throw insertErr;
 
-      // Notificar a Telegram
+      // Notificar a Telegram (respetando plantillas personalizadas y visibilidad por modo)
       let telegramSent = false;
+      let telegramSkippedByConfig = false;
       let telegramError: string | null = null;
       try {
         const uFirst = regs[0].usuario;
@@ -315,52 +394,67 @@ export async function handleOrianaAction(
         } : {
           nombre: uFirst,
           rol: pkg.rol || 'Operador',
-          turno: pkg.turnoUsuario || 'MAÑANA'
+          turno: pkg.turnoUsuario || 'DIURNO'
         };
 
-        const [emojis, varDefsRaw, indicadoresRaw] = await Promise.all([
+        const [emojis, varDefsRaw, indicadoresRaw, templatesRes] = await Promise.all([
           handleOrianaAction('obtenerEmojis', [], {}, db),
           handleOrianaAction('obtenerTodasVariables', [], {}, db),
-          handleOrianaAction('obtenerIndicadores', [], {}, db)
+          handleOrianaAction('obtenerIndicadores', [], {}, db),
+          handleOrianaAction('obtenerPlantillasTelegram', [], {}, db)
         ]);
+
+        const templatesMap: Record<string, TelegramModeTemplate> = {};
+        (Array.isArray(templatesRes) ? templatesRes : []).forEach((t: any) => {
+          if (t?.modo) {
+            const norm = normalizeTelegramTemplate(t, t.modo);
+            templatesMap[t.modo] = norm;
+            templatesMap[String(t.modo).toUpperCase()] = norm;
+          }
+        });
 
         const telegramMsg = construirMensajeTelegram(
           regs,
-          !!pkg.todoElDia,
-          pkg.turnoUsuario || 'MAÑANA',
+          false,
+          pkg.turnoUsuario || 'DIURNO',
           userInfo,
           {},
           emojis,
           varDefsRaw,
-          indicadoresRaw
+          indicadoresRaw,
+          templatesMap
         );
 
-        const tgResult = await enviarTelegramDirectoDetallado(telegramMsg);
-        telegramSent = tgResult.ok;
-        if (!tgResult.ok) {
-          telegramError = tgResult.error || 'Error enviando mensaje a Telegram';
-          await encolarMensajeTelegram(
-            {
-              msg: telegramMsg,
-              mensaje: telegramMsg,
-              registros: rowsToInsert,
-              error: telegramError
-            },
-            'PENDIENTE',
-            db
-          );
-          void recordErrorLog(
-            {
-              module: 'oriana',
-              route: '/api/oriana/guardarRegistro',
-              actionTrigger: 'ORIANA:telegram_send',
-              message: telegramError,
-              httpStatus: tgResult.status || 500,
-              severity: 'warning',
-              source: 'api',
-            },
-            db
-          );
+        if (!telegramMsg) {
+          telegramSkippedByConfig = true;
+        } else {
+          const tgResult = await enviarTelegramDirectoDetallado(telegramMsg);
+          telegramSent = tgResult.ok;
+          if (!tgResult.ok) {
+            telegramError = tgResult.error || 'Error enviando mensaje a Telegram';
+            await encolarMensajeTelegram(
+              {
+                msg: telegramMsg,
+                mensaje: telegramMsg,
+                registros: rowsToInsert,
+                error: telegramError
+              },
+              'PENDIENTE',
+              db
+            );
+            void recordErrorLog(
+              {
+                module: 'oriana',
+                route: '/api/oriana/guardarRegistro',
+                actionTrigger: 'ORIANA:telegram_send',
+                message: telegramError,
+                httpStatus: tgResult.status || 500,
+                severity: 'warning',
+                source: 'api',
+              },
+              db
+            );
+          }
         }
       } catch (tgErr: any) {
         telegramError = tgErr?.message || 'Excepción en despacho a Telegram';
@@ -370,10 +464,13 @@ export async function handleOrianaAction(
       return {
         success: true,
         telegramSent,
+        telegramSkippedByConfig,
         telegramError,
-        message: telegramSent
-          ? '✅ Reporte guardado y enviado al grupo de Telegram exitosamente.'
-          : '✅ Reporte guardado en la base de datos (⚠️ pendiente de envío a Telegram; verificar TELEGRAM_BOT_TOKEN).'
+        message: telegramSkippedByConfig
+          ? '✅ Reporte guardado en la base de datos (emisión a Telegram oculta según personalización de este modo).'
+          : telegramSent
+            ? '✅ Reporte guardado y enviado al grupo de Telegram exitosamente.'
+            : '✅ Reporte guardado en la base de datos (⚠️ pendiente de envío a Telegram; verificar TELEGRAM_BOT_TOKEN).'
       };
     }
 
@@ -387,7 +484,10 @@ export async function handleOrianaAction(
         return { success: false, message: 'Rango de fechas requerido' };
       }
 
-      const varDefs = await fetchAllRows(() => db.from('config_variables').select('variable, etiqueta'));
+      const [varDefs, metasRes] = await Promise.all([
+        fetchAllRows(() => db.from('config_variables').select('variable, etiqueta')),
+        db.from('oriana_metas_modos').select('*').eq('activo', true),
+      ]);
       const labelMap: Record<string, string> = {};
       (varDefs || []).forEach((v: any) => {
         labelMap[v.variable] = v.etiqueta || v.variable;
@@ -406,7 +506,7 @@ export async function handleOrianaAction(
         return q;
       });
 
-      const map: Record<string, { efectivas: number; totales: number }> = {};
+      const map: Record<string, { efectivas: number; totales: number; registros: number; vars: Record<string, number> }> = {};
       const mapVars: Record<string, number> = {};
       let totalEfec = 0;
       let totalTot = 0;
@@ -416,9 +516,10 @@ export async function handleOrianaAction(
         const efec = parseInt(r.llamadas_efectivas) || 0;
         const tot = parseInt(r.llamadas_totales) || 0;
 
-        if (!map[modo]) map[modo] = { efectivas: 0, totales: 0 };
+        if (!map[modo]) map[modo] = { efectivas: 0, totales: 0, registros: 0, vars: {} };
         map[modo].efectivas += efec;
         map[modo].totales += tot;
+        map[modo].registros += 1;
         totalEfec += efec;
         totalTot += tot;
 
@@ -427,19 +528,58 @@ export async function handleOrianaAction(
           const num = parseFloat(vars[k]);
           if (!isNaN(num)) {
             mapVars[k] = (mapVars[k] || 0) + num;
+            map[modo].vars[k] = (map[modo].vars[k] || 0) + num;
           }
         });
       });
 
+      const daysCount = countBusinessDaysInclusive(f1, f2);
+      const metasByModo: Record<string, any> = {};
+      (metasRes?.data || []).forEach((mt: any) => {
+        if (mt?.modo && Number(mt.meta_diaria) > 0) {
+          metasByModo[String(mt.modo).trim().toUpperCase()] = mt;
+        }
+      });
+
+      const metasProgreso = Object.keys(metasByModo).map((mKey) => {
+        const mt = metasByModo[mKey];
+        const mStats = map[mKey] || { efectivas: 0, totales: 0, registros: 0, vars: {} };
+        const varObj = String(mt.variable_objetivo || '').trim();
+        let actual = mStats.efectivas;
+        if (varObj && varObj !== '__EFECTIVAS__') {
+          if (varObj === '__REGISTROS__') actual = mStats.registros;
+          else actual = Number(mStats.vars[varObj] || 0);
+        }
+        const metaDiaria = Number(mt.meta_diaria) || 0;
+        const metaPeriodo = metaDiaria * daysCount;
+        const pct = metaPeriodo > 0 ? Math.round((actual / metaPeriodo) * 1000) / 10 : 0;
+        return {
+          modo: mt.modo,
+          variableObjetivo: varObj || 'Efectivas / Principal',
+          unidadLabel: mt.unidad_label || 'unidades',
+          metaDiaria,
+          metaPeriodo,
+          diasHabiles: daysCount,
+          actual,
+          pct,
+        };
+      }).sort((a, b) => b.pct - a.pct);
+
       const arr = Object.keys(map)
-        .map(k => ({ modo: k, efectivas: map[k].efectivas, totales: map[k].totales }))
+        .map(k => ({
+          modo: k,
+          efectivas: map[k].efectivas,
+          totales: map[k].totales,
+          registros: map[k].registros,
+          metaPeriodo: metasByModo[k] ? Number(metasByModo[k].meta_diaria) * daysCount : null,
+        }))
         .sort((a, b) => b.efectivas - a.efectivas);
 
       const variablesTotales = Object.keys(mapVars)
         .map(k => ({ variable: k, etiqueta: labelMap[k] || k, total: mapVars[k] }))
         .sort((a, b) => b.total - a.total);
 
-      return { datos: arr, totalEfec, totalTot, variablesTotales };
+      return { datos: arr, totalEfec, totalTot, variablesTotales, metasProgreso, diasHabiles: daysCount };
     }
 
     // ── 12. OBTENER REGISTROS ADMIN ──────────────────────────────────────────
@@ -744,47 +884,581 @@ export async function handleOrianaAction(
       return { success: true, message: 'Destinatarios guardados correctamente.' };
     }
 
-    // ── 22. GENERAR REPORTE XLSX (CSV / BASE64) ──────────────────────────────
+    // ── 22. GENERAR REPORTE XLSX MULTI-PESTAÑA REAL (.xlsx) ──────────────────
     case 'generarReporteXLSX': {
       const f1 = args[0] || body?.f1;
       const f2 = args[1] || body?.f2;
       const fm = args[2] || body?.fm || 'TODOS';
 
-      const data = await fetchAllRows(() => {
-        let q = db.from('registros').select('*');
-        if (f1) q = q.gte('fecha_reporte', f1);
-        if (f2) q = q.lte('fecha_reporte', f2);
-        if (fm !== 'TODOS' && fm) q = q.eq('modo_trabajo', fm);
-        return q.order('fecha_reporte', { ascending: true });
+      const [data, indicadoresRaw, varDefsRaw, usuariosRaw] = await Promise.all([
+        fetchAllRows(() => {
+          let q = db.from('registros').select('*');
+          if (f1) q = q.gte('fecha_reporte', f1);
+          if (f2) q = q.lte('fecha_reporte', f2);
+          if (fm !== 'TODOS' && fm) q = q.eq('modo_trabajo', fm);
+          return q.order('fecha_reporte', { ascending: true });
+        }),
+        handleOrianaAction('obtenerIndicadores', [], {}, db),
+        handleOrianaAction('obtenerTodasVariables', [], {}, db),
+        fetchAllRows(() => db.from('usuarios').select('usuario, nombre_apellido, turno, institucion')),
+      ]);
+
+      const turnoByUser: Record<string, { turno: string; nombre: string }> = {};
+      (usuariosRaw || []).forEach((u: any) => {
+        const k1 = String(u.usuario || '').trim().toUpperCase();
+        const k2 = String(u.nombre_apellido || '').trim().toUpperCase();
+        const info = { turno: u.turno || 'Diurno', nombre: u.nombre_apellido || u.usuario || '' };
+        if (k1) turnoByUser[k1] = info;
+        if (k2) turnoByUser[k2] = info;
       });
 
-      // Crear CSV en base64
-      const headers = ['ID', 'Fecha Reporte', 'Usuario', 'Modo', 'Campaña', 'Llamadas Efectivas', 'Llamadas Totales', 'Incidencias', 'Estados', 'Municipios', 'Val. Efec Admin', 'Val. Inc Admin'];
-      const rows = [headers.join(',')];
-
-      data.forEach((r: any) => {
-        const row = [
-          r.id,
-          `"${r.fecha_reporte || ''}"`,
-          `"${(r.usuario_operador || '').replace(/"/g, '""')}"`,
-          `"${(r.modo_trabajo || '').replace(/"/g, '""')}"`,
-          `"${(r.campana || '').replace(/"/g, '""')}"`,
-          r.llamadas_efectivas || 0,
-          r.llamadas_totales || 0,
-          r.incidencias_reportadas || 0,
-          `"${(r.estados_abarcados || '').replace(/"/g, '""')}"`,
-          `"${(r.municipios_detalles || '').replace(/"/g, '""')}"`,
-          r.admin_efectivas ?? '',
-          r.admin_incidencias ?? ''
-        ];
-        rows.push(row.join(','));
+      const indByModo: Record<string, string> = {};
+      (indicadoresRaw || []).forEach((ind: any) => {
+        const mKey = String(ind.modo || '').trim().toUpperCase();
+        if (mKey && ind.indicador) {
+          indByModo[mKey] = indByModo[mKey] ? `${indByModo[mKey]} / ${ind.indicador}` : String(ind.indicador).trim();
+        }
       });
 
-      const csvContent = '\uFEFF' + rows.join('\r\n');
-      const base64 = Buffer.from(csvContent, 'utf-8').toString('base64');
-      const filename = `Reporte_Oriana_${f1 || 'inicio'}_${f2 || 'fin'}.csv`;
+      // Descubrir todas las variables personalizadas presentes en el dataset
+      const allVarKeys: string[] = [];
+      const seenVarKeys = new Set<string>();
+      const registerVarKey = (k: string) => {
+        if (!k || seenVarKeys.has(k)) return;
+        seenVarKeys.add(k);
+        allVarKeys.push(k);
+      };
+      Object.values(varDefsRaw || {}).forEach((arr: any) => {
+        (Array.isArray(arr) ? arr : []).forEach((v: any) => registerVarKey(String(v.variable || '').trim()));
+      });
+      (data || []).forEach((r: any) => {
+        const vObj = r.variables && typeof r.variables === 'object' ? r.variables : {};
+        Object.keys(vObj).forEach((k) => registerVarKey(k));
+      });
 
-      return { success: true, base64, filename };
+      // 1) Hoja: Resumen Indicadores
+      const indAgg: Record<string, {
+        indicador: string;
+        modo: string;
+        registros: number;
+        operadores: Set<string>;
+        efectivas: number;
+        totales: number;
+        incidencias: number;
+        vars: Record<string, number>;
+      }> = {};
+
+      // 2) Hoja: Ranking Operadores
+      const opAgg: Record<string, {
+        operador: string;
+        turno: string;
+        registros: number;
+        modos: Set<string>;
+        efectivas: number;
+        totales: number;
+        incidencias: number;
+        vars: Record<string, number>;
+      }> = {};
+
+      // Agrupar filas por Indicador/Modo para hojas individuales
+      const byIndicatorGroup: Record<string, { title: string; modo: string; rows: any[] }> = {};
+
+      (data || []).forEach((r: any) => {
+        const modoRaw = String(r.modo_trabajo || 'SIN MODO').trim();
+        const modoUp = modoRaw.toUpperCase();
+        const indNombre = indByModo[modoUp] || modoRaw;
+        const opKey = String(r.usuario_operador || 'DESCONOCIDO').trim().toUpperCase();
+        const opInfo = turnoByUser[opKey];
+        const ef = Number(r.llamadas_efectivas) || 0;
+        const tot = Number(r.llamadas_totales) || 0;
+        const inc = Number(r.incidencias_reportadas) || 0;
+        const vObj = r.variables && typeof r.variables === 'object' ? r.variables : {};
+
+        if (!indAgg[modoUp]) {
+          indAgg[modoUp] = {
+            indicador: indNombre,
+            modo: modoRaw,
+            registros: 0,
+            operadores: new Set(),
+            efectivas: 0,
+            totales: 0,
+            incidencias: 0,
+            vars: {},
+          };
+        }
+        const ia = indAgg[modoUp];
+        ia.registros++;
+        ia.operadores.add(opKey);
+        ia.efectivas += ef;
+        ia.totales += tot;
+        ia.incidencias += inc;
+
+        if (!opAgg[opKey]) {
+          opAgg[opKey] = {
+            operador: opInfo?.nombre || opKey,
+            turno: opInfo?.turno || 'Diurno',
+            registros: 0,
+            modos: new Set(),
+            efectivas: 0,
+            totales: 0,
+            incidencias: 0,
+            vars: {},
+          };
+        }
+        const oa = opAgg[opKey];
+        oa.registros++;
+        oa.modos.add(modoRaw);
+        oa.efectivas += ef;
+        oa.totales += tot;
+        oa.incidencias += inc;
+
+        Object.entries(vObj).forEach(([k, val]) => {
+          const n = Number(val);
+          if (Number.isFinite(n)) {
+            ia.vars[k] = (ia.vars[k] || 0) + n;
+            oa.vars[k] = (oa.vars[k] || 0) + n;
+          }
+        });
+
+        if (!byIndicatorGroup[modoUp]) {
+          byIndicatorGroup[modoUp] = { title: indNombre, modo: modoRaw, rows: [] };
+        }
+        byIndicatorGroup[modoUp].rows.push(r);
+      });
+
+      const sheets: ExcelSheet[] = [];
+
+      // Sheet 1: Resumen Indicadores
+      sheets.push({
+        name: 'Resumen Indicadores',
+        columns: [
+          { key: 'indicador', header: 'Indicador Macro', width: 28 },
+          { key: 'modo', header: 'Modo de Trabajo', width: 28 },
+          { key: 'registros', header: 'Reportes', width: 12 },
+          { key: 'operadores', header: 'Operadores Activos', width: 18 },
+          { key: 'efectivas', header: 'Efectivas / Principal', width: 20 },
+          { key: 'totales', header: 'Llamadas Totales', width: 18 },
+          { key: 'incidencias', header: 'Incidencias', width: 14 },
+          { key: 'variablesResumen', header: 'Totales de Variables', width: 42 },
+        ],
+        rows: Object.values(indAgg)
+          .sort((a, b) => b.registros - a.registros)
+          .map((ia) => ({
+            indicador: ia.indicador,
+            modo: ia.modo,
+            registros: ia.registros,
+            operadores: ia.operadores.size,
+            efectivas: ia.efectivas,
+            totales: ia.totales,
+            incidencias: ia.incidencias,
+            variablesResumen: Object.entries(ia.vars)
+              .map(([k, v]) => `${k}: ${v}`)
+              .join(' | '),
+          })),
+      });
+
+      // Sheet 2: Ranking Operadores
+      sheets.push({
+        name: 'Ranking Operadores',
+        columns: [
+          { key: 'operador', header: 'Operador / Analista', width: 28 },
+          { key: 'turno', header: 'Turno / Sede', width: 16 },
+          { key: 'registros', header: 'Reportes Enviados', width: 18 },
+          { key: 'modos', header: 'Modos Trabajados', width: 32 },
+          { key: 'efectivas', header: 'Total Efectivas / Act.', width: 20 },
+          { key: 'totales', header: 'Total Llamadas', width: 16 },
+          { key: 'incidencias', header: 'Incidencias', width: 14 },
+          { key: 'variablesResumen', header: 'Variables Acumuladas', width: 42 },
+        ],
+        rows: Object.values(opAgg)
+          .sort((a, b) => b.efectivas - a.efectivas || b.registros - a.registros)
+          .map((oa) => ({
+            operador: oa.operador,
+            turno: oa.turno,
+            registros: oa.registros,
+            modos: Array.from(oa.modos).join(', '),
+            efectivas: oa.efectivas,
+            totales: oa.totales,
+            incidencias: oa.incidencias,
+            variablesResumen: Object.entries(oa.vars)
+              .map(([k, v]) => `${k}: ${v}`)
+              .join(' | '),
+          })),
+      });
+
+      // Sheet 3: Base Completa (con TODAS las variables expandidas como columnas)
+      sheets.push({
+        name: 'Base Completa',
+        columns: [
+          { key: 'id', header: 'ID', width: 10 },
+          { key: 'fecha_reporte', header: 'Fecha Reporte', width: 15 },
+          { key: 'usuario', header: 'Operador', width: 24 },
+          { key: 'turno', header: 'Turno', width: 14 },
+          { key: 'indicador', header: 'Indicador Macro', width: 24 },
+          { key: 'modo', header: 'Modo de Trabajo', width: 26 },
+          { key: 'campana', header: 'Campaña / Actividad', width: 34 },
+          { key: 'efectivas', header: 'Efectivas / Principal', width: 18 },
+          { key: 'totales', header: 'Llamadas Totales', width: 16 },
+          { key: 'incidencias', header: 'Incidencias', width: 13 },
+          ...allVarKeys.map((k) => ({ key: `v__${k}`, header: k, width: 18 })),
+          { key: 'estados', header: 'Estados Abarcados', width: 28 },
+          { key: 'detalles', header: 'Municipios / Detalles', width: 36 },
+          { key: 'val_efec', header: 'Val. Efec Admin', width: 16 },
+          { key: 'val_inc', header: 'Val. Inc Admin', width: 16 },
+        ],
+        rows: (data || []).map((r: any) => {
+          const opKey = String(r.usuario_operador || '').trim().toUpperCase();
+          const modoUp = String(r.modo_trabajo || '').trim().toUpperCase();
+          const vObj = r.variables && typeof r.variables === 'object' ? r.variables : {};
+          const rowObj: Record<string, any> = {
+            id: r.id,
+            fecha_reporte: r.fecha_reporte || '',
+            usuario: r.usuario_operador || '',
+            turno: turnoByUser[opKey]?.turno || 'Diurno',
+            indicador: indByModo[modoUp] || r.modo_trabajo || '',
+            modo: r.modo_trabajo || '',
+            campana: r.campana || '',
+            efectivas: Number(r.llamadas_efectivas) || 0,
+            totales: Number(r.llamadas_totales) || 0,
+            incidencias: Number(r.incidencias_reportadas) || 0,
+            estados: r.estados_abarcados || '',
+            detalles: r.municipios_detalles || '',
+            val_efec: r.admin_efectivas ?? '',
+            val_inc: r.admin_incidencias ?? '',
+          };
+          allVarKeys.forEach((k) => {
+            rowObj[`v__${k}`] = vObj[k] !== undefined && vObj[k] !== null ? vObj[k] : '';
+          });
+          return rowObj;
+        }),
+      });
+
+      // Sheets 4..N: Una hoja dedicada por cada Indicador / Modo con sus variables propias
+      Object.values(byIndicatorGroup)
+        .sort((a, b) => b.rows.length - a.rows.length)
+        .slice(0, 15)
+        .forEach((grp) => {
+          const modoDefs = (varDefsRaw?.[grp.modo] || varDefsRaw?.[grp.modo.toUpperCase()] || []) as any[];
+          const grpVarKeys: string[] = [];
+          const grpSeen = new Set<string>();
+          modoDefs.forEach((vd: any) => {
+            const k = String(vd.variable || '').trim();
+            if (k && !grpSeen.has(k)) {
+              grpSeen.add(k);
+              grpVarKeys.push(k);
+            }
+          });
+          grp.rows.forEach((r: any) => {
+            const vObj = r.variables && typeof r.variables === 'object' ? r.variables : {};
+            Object.keys(vObj).forEach((k) => {
+              if (k && !grpSeen.has(k)) {
+                grpSeen.add(k);
+                grpVarKeys.push(k);
+              }
+            });
+          });
+
+          const hasVars = grpVarKeys.length > 0;
+          sheets.push({
+            name: grp.title || grp.modo,
+            columns: [
+              { key: 'fecha_reporte', header: 'Fecha', width: 14 },
+              { key: 'usuario', header: 'Operador', width: 24 },
+              { key: 'campana', header: 'Campaña / Actividad', width: 34 },
+              ...(hasVars
+                ? grpVarKeys.map((k) => ({ key: `v__${k}`, header: k, width: 18 }))
+                : [
+                    { key: 'efectivas', header: 'Efectivas / Act.', width: 16 },
+                    { key: 'totales', header: 'Totales', width: 14 },
+                    { key: 'incidencias', header: 'Incidencias', width: 14 },
+                  ]),
+              { key: 'estados', header: 'Estados Abarcados', width: 26 },
+              { key: 'detalles', header: 'Detalles / Observaciones', width: 34 },
+              { key: 'val_efec', header: 'Val. Efec Admin', width: 15 },
+            ],
+            rows: grp.rows.map((r: any) => {
+              const vObj = r.variables && typeof r.variables === 'object' ? r.variables : {};
+              const out: Record<string, any> = {
+                fecha_reporte: r.fecha_reporte || '',
+                usuario: r.usuario_operador || '',
+                campana: r.campana || '',
+                efectivas: Number(r.llamadas_efectivas) || 0,
+                totales: Number(r.llamadas_totales) || 0,
+                incidencias: Number(r.incidencias_reportadas) || 0,
+                estados: r.estados_abarcados || '',
+                detalles: r.municipios_detalles || '',
+                val_efec: r.admin_efectivas ?? '',
+              };
+              grpVarKeys.forEach((k) => {
+                out[`v__${k}`] = vObj[k] !== undefined && vObj[k] !== null ? vObj[k] : '';
+              });
+              return out;
+            }),
+          });
+        });
+
+      const xlsxBytes = buildXlsxUint8Array(sheets);
+      const base64 = Buffer.from(xlsxBytes).toString('base64');
+      const filename = `Reporte_Oriana_${f1 || 'inicio'}_${f2 || 'fin'}.xlsx`;
+
+      return { success: true, base64, filename, sheetsCount: sheets.length, totalRows: (data || []).length };
+    }
+
+    // ── 23. SEMÁFORO DE CUMPLIMIENTO EN VIVO ASYS ↔ ORIANA ───────────────────
+    case 'obtenerSemaforoCumplimiento': {
+      const fecha = String(args[0] || body?.fecha || getTodayVetYmd()).trim().slice(0, 10);
+      const weekMonday = getMondayOfYmd(fecha);
+      const dayStartIso = `${fecha}T00:00:00-04:00`;
+      const dayEndIso = `${fecha}T23:59:59.999-04:00`;
+
+      const [{ data: usuarios }, { data: profiles }, { data: asistencias }, { data: registros }, { data: weeklyDist }] =
+        await Promise.all([
+          db.from('usuarios').select('usuario, nombre_apellido, rol, sub_rol, turno, institucion, estado, user_id, id_user, email'),
+          db.from('profiles').select('id, is_active'),
+          db
+            .from('asistencias')
+            .select('id_usuario, nombre_completo, tipo, timestamp, turno, institucion')
+            .gte('timestamp', dayStartIso)
+            .lte('timestamp', dayEndIso)
+            .order('timestamp', { ascending: true }),
+          db
+            .from('registros')
+            .select('usuario_operador, id_operador, modo_trabajo, campana, fecha_registro, llamadas_efectivas')
+            .eq('fecha_reporte', fecha),
+          db
+            .from('asys_distribucion_semanal')
+            .select('user_id, sede_codigo, hora_entrada, hora_salida, area_nombre')
+            .eq('semana_inicio', weekMonday),
+        ]);
+
+      const inactiveProfiles = new Set<string>();
+      (profiles || []).forEach((p: any) => {
+        if (p?.id && p.is_active === false) inactiveProfiles.add(String(p.id).toLowerCase());
+      });
+
+      const weeklyByUid = new Map<string, any>();
+      (weeklyDist || []).forEach((w: any) => {
+        if (w?.user_id) weeklyByUid.set(String(w.user_id).toLowerCase(), w);
+      });
+
+      const isLeadership = (u: any) => {
+        const s = `${u.rol || ''} ${u.sub_rol || ''} ${u.email || ''}`.toLowerCase();
+        return (
+          s.includes('superadmin') ||
+          s.includes('fundador') ||
+          s.includes('admin') ||
+          s.includes('coordinador') ||
+          s.includes('supervisor') ||
+          s.includes('brando')
+        );
+      };
+
+      const activeOps = (usuarios || []).filter((u: any) => {
+        if (String(u.estado || 'Activo').toLowerCase() === 'inactivo') return false;
+        if (u.user_id && inactiveProfiles.has(String(u.user_id).toLowerCase())) return false;
+        if (isLeadership(u)) return false;
+        return true;
+      });
+
+      // Mapa de alias -> colaborador
+      const aliasToUser = new Map<string, any>();
+      activeOps.forEach((u: any) => {
+        [u.user_id, u.id_user, u.usuario, u.email, u.nombre_apellido].forEach((k) => {
+          const clean = String(k || '').trim().toLowerCase();
+          if (clean) aliasToUser.set(clean, u);
+        });
+      });
+
+      const resolveOp = (idVal: any, nameVal: any) => {
+        const k1 = String(idVal || '').trim().toLowerCase();
+        const k2 = String(nameVal || '').trim().toLowerCase();
+        return (k1 && aliasToUser.get(k1)) || (k2 && aliasToUser.get(k2)) || null;
+      };
+
+      // Entradas de ASYS del día
+      const entradaByUid = new Map<string, { horaEntrada: string; tieneSalida: boolean; horaSalida: string; user: any }>();
+      (asistencias || []).forEach((a: any) => {
+        const u = resolveOp(a.id_usuario, a.nombre_completo);
+        if (!u) return;
+        const key = String(u.user_id || u.usuario).toLowerCase();
+        const tipoLow = String(a.tipo || '').toLowerCase();
+        if (!entradaByUid.has(key)) {
+          entradaByUid.set(key, { horaEntrada: '', tieneSalida: false, horaSalida: '', user: u });
+        }
+        const entry = entradaByUid.get(key)!;
+        if (tipoLow === 'entrada' && !entry.horaEntrada) {
+          entry.horaEntrada = formatVetTime(a.timestamp);
+        }
+        if (tipoLow === 'salida') {
+          entry.tieneSalida = true;
+          entry.horaSalida = formatVetTime(a.timestamp);
+        }
+      });
+
+      // Reportes en Oriana del día
+      const reportesByUid = new Map<string, { count: number; modos: Set<string>; ultimoHora: string; user: any }>();
+      (registros || []).forEach((r: any) => {
+        const u = resolveOp(r.usuario_operador, r.usuario_operador);
+        const key = u ? String(u.user_id || u.usuario).toLowerCase() : `ext:${String(r.usuario_operador || '').toLowerCase()}`;
+        if (!reportesByUid.has(key)) {
+          reportesByUid.set(key, {
+            count: 0,
+            modos: new Set(),
+            ultimoHora: '',
+            user: u || { nombre_apellido: r.usuario_operador, usuario: r.usuario_operador, turno: 'N/A', institucion: '' },
+          });
+        }
+        const rep = reportesByUid.get(key)!;
+        rep.count++;
+        if (r.modo_trabajo) rep.modos.add(String(r.modo_trabajo));
+        if (r.fecha_registro) rep.ultimoHora = formatVetTime(r.fecha_registro);
+      });
+
+      const cumplieron: any[] = [];
+      const pendientes: any[] = [];
+      const sinEntradaConReporte: any[] = [];
+
+      entradaByUid.forEach((asysInfo, key) => {
+        if (!asysInfo.horaEntrada) return;
+        const u = asysInfo.user;
+        const wk = weeklyByUid.get(key);
+        const sedeLabel = wk
+          ? `${wk.sede_codigo} (${wk.hora_entrada} - ${wk.hora_salida})`
+          : (u.turno || 'Diurno');
+        const rep = reportesByUid.get(key);
+        const item = {
+          userId: u.user_id || u.usuario,
+          usuario: u.usuario,
+          nombre: u.nombre_apellido || u.usuario,
+          turno: u.turno || 'Diurno',
+          sedeHorario: sedeLabel,
+          horaSalidaOficial: wk?.hora_salida || (String(u.turno || '').toLowerCase().includes('comp') || String(u.turno || '').toLowerCase().includes('mix') ? '18:00' : '16:00'),
+          horaEntradaAsys: asysInfo.horaEntrada,
+          horaSalidaAsys: asysInfo.horaSalida || '',
+          reportesHoy: rep?.count || 0,
+          modosReportados: rep ? Array.from(rep.modos).join(', ') : '',
+          horaUltimoReporte: rep?.ultimoHora || '',
+        };
+        if (rep && rep.count > 0) cumplieron.push(item);
+        else pendientes.push(item);
+      });
+
+      reportesByUid.forEach((rep, key) => {
+        const asysInfo = entradaByUid.get(key);
+        if (!asysInfo || !asysInfo.horaEntrada) {
+          sinEntradaConReporte.push({
+            usuario: rep.user.usuario,
+            nombre: rep.user.nombre_apellido || rep.user.usuario,
+            turno: rep.user.turno || 'Diurno',
+            reportesHoy: rep.count,
+            modosReportados: Array.from(rep.modos).join(', '),
+            horaUltimoReporte: rep.ultimoHora || '',
+          });
+        }
+      });
+
+      cumplieron.sort((a, b) => a.nombre.localeCompare(b.nombre));
+      pendientes.sort((a, b) => a.nombre.localeCompare(b.nombre));
+      sinEntradaConReporte.sort((a, b) => a.nombre.localeCompare(b.nombre));
+
+      const totalPresentes = cumplieron.length + pendientes.length;
+      const pctCumplimiento = totalPresentes > 0 ? Math.round((cumplieron.length / totalPresentes) * 100) : 0;
+
+      return {
+        success: true,
+        fecha,
+        resumen: {
+          totalPresentesAsys: totalPresentes,
+          cumplieron: cumplieron.length,
+          pendientes: pendientes.length,
+          sinEntradaConReporte: sinEntradaConReporte.length,
+          pctCumplimiento,
+        },
+        cumplieron,
+        pendientes,
+        sinEntradaConReporte,
+      };
+    }
+
+    // ── 24. METAS DIARIAS POR MODO ───────────────────────────────────────────
+    case 'obtenerMetasModos': {
+      const { data, error } = await db.from('oriana_metas_modos').select('*').order('modo', { ascending: true });
+      if (error) return [];
+      return data || [];
+    }
+
+    case 'guardarMetasModos': {
+      const lista = args[0] || body?.lista || [];
+      const updatedBy = String(args[1] || body?.updatedBy || 'Admin');
+      if (!Array.isArray(lista)) return { success: false, message: 'Lista de metas inválida.' };
+
+      for (const item of lista) {
+        const modo = String(item?.modo || '').trim();
+        if (!modo) continue;
+        const metaDiaria = Math.max(0, Number(item.meta_diaria ?? item.metaDiaria) || 0);
+        const variableObjetivo = String(item.variable_objetivo ?? item.variableObjetivo ?? '').trim();
+        const unidadLabel = String(item.unidad_label ?? item.unidadLabel ?? 'unidades').trim() || 'unidades';
+        const activo = item.activo !== false && metaDiaria > 0;
+        const { error } = await db.from('oriana_metas_modos').upsert(
+          {
+            modo,
+            meta_diaria: metaDiaria,
+            variable_objetivo: variableObjetivo,
+            unidad_label: unidadLabel,
+            activo,
+            updated_by: updatedBy,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'modo' }
+        );
+        if (error) throw error;
+      }
+      return { success: true, message: 'Metas diarias por modo guardadas correctamente.' };
+    }
+
+    // ── 25. PLANTILLAS PERSONALIZADAS DE MENSAJES TELEGRAM POR MODO ──────────
+    case 'obtenerPlantillasTelegram': {
+      const { data, error } = await db.from('oriana_telegram_templates').select('*').order('modo', { ascending: true });
+      if (error) {
+        return [normalizeTelegramTemplate({}, '__DEFAULT__')];
+      }
+      const rows = (data || []).map((r: any) => normalizeTelegramTemplate(r, r.modo));
+      if (!rows.some((r: any) => r.modo === '__DEFAULT__')) {
+        rows.unshift(normalizeTelegramTemplate({}, '__DEFAULT__'));
+      }
+      return rows;
+    }
+
+    case 'guardarPlantillaTelegram': {
+      const payload = args[0] || body?.template || body;
+      const updatedBy = String(args[1] || body?.updatedBy || 'Admin');
+      const modo = String(payload?.modo || '').trim();
+      if (!modo) return { success: false, message: 'Debe seleccionar un modo para personalizar.' };
+
+      const norm = normalizeTelegramTemplate(payload, modo);
+      const { error } = await db.from('oriana_telegram_templates').upsert(
+        {
+          modo: norm.modo,
+          enviar_telegram: norm.enviar_telegram,
+          titulo_personalizado: norm.titulo_personalizado,
+          mostrar_header: norm.mostrar_header,
+          mostrar_pie: norm.mostrar_pie,
+          texto_pie: norm.texto_pie,
+          bloques_orden: norm.bloques_orden,
+          variables_ocultas: norm.variables_ocultas,
+          updated_by: updatedBy,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'modo' }
+      );
+      if (error) throw error;
+      return {
+        success: true,
+        template: norm,
+        message: norm.enviar_telegram
+          ? `Plantilla de Telegram guardada para "${modo === '__DEFAULT__' ? 'Plantilla General' : modo}".`
+          : `Emisión a Telegram OCULTADA para "${modo === '__DEFAULT__' ? 'Plantilla General' : modo}" (los datos seguirán guardándose y exportándose normalmente).`,
+      };
     }
 
     case 'generarReporteWord': {

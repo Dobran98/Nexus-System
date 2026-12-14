@@ -1212,7 +1212,7 @@ function mapScheduleRow(s: any) {
     try {
       const parsed = JSON.parse(s.carga_horaria);
       if (Array.isArray(parsed)) slots = parsed;
-    } catch {}
+    } catch { }
   }
   return {
     scheduleId: s.schedule_id || String(s.id || ''),
@@ -1668,46 +1668,88 @@ export async function handleAsysAction(
         input.earlyExitReason || input.motivoSalidaAnticipada || input.notas || ''
       ).trim();
 
-      // Resolver turno e institución reales desde public.usuarios
+      // Resolver turno, institución y UUID reales desde public.usuarios
       let resolvedTurno = String(input.turno || '').trim();
       let resolvedInstitucion = String(input.institucion || '').trim();
+      let canonicalUserUuid = '';
       if (uid) {
         try {
-          const safeUid = uid.replace(/["\\]/g, '');
+          const safeUid = uid.replace(/[",()\\]/g, '');
           const { data: uRow } = await db
             .from('usuarios')
-            .select('turno, institucion')
-            .or(`user_id.eq."${safeUid}",id_user.eq."${safeUid}",usuario.eq."${safeUid}",email.eq."${safeUid}"`)
+            .select('user_id, turno, institucion')
+            .or(`user_id.eq.${safeUid},id_user.eq.${safeUid},usuario.eq.${safeUid},email.eq.${safeUid}`)
             .limit(1)
             .maybeSingle();
           if (uRow) {
+            if (uRow.user_id) canonicalUserUuid = String(uRow.user_id).trim();
             if (!resolvedTurno && uRow.turno) resolvedTurno = String(uRow.turno).trim();
             if (!resolvedInstitucion && uRow.institucion) resolvedInstitucion = String(uRow.institucion).trim();
           }
-        } catch {}
+        } catch { }
       }
-      const turno = resolvedTurno || 'Mañana';
-      const institucion = resolvedInstitucion || 'Sede Central';
 
       const nowIso = new Date().toISOString();
+
+      // Verificar si el colaborador tiene asignación en el Planificador Semanal (Esequibo / VP / Área)
+      let weeklyAssign: { sede_codigo: string; hora_entrada: string; hora_salida: string; area_nombre?: string } | null = null;
+      try {
+        const todayYmd = getVenezuelaDateYmd(nowIso);
+        const [ty, tm, td] = todayYmd.split('-').map((n) => parseInt(n, 10));
+        const dUtc = new Date(Date.UTC(ty, (tm || 1) - 1, td || 1, 12, 0, 0));
+        const dow = dUtc.getUTCDay();
+        dUtc.setUTCDate(dUtc.getUTCDate() + (dow === 0 ? -6 : 1 - dow));
+        const weekMonday = dUtc.toISOString().slice(0, 10);
+
+        const lookupUid = canonicalUserUuid || uid;
+        if (lookupUid) {
+          const { data: wkRow } = await db
+            .from('asys_distribucion_semanal')
+            .select('sede_codigo, hora_entrada, hora_salida, area_nombre')
+            .eq('semana_inicio', weekMonday)
+            .eq('user_id', lookupUid)
+            .maybeSingle();
+          if (wkRow) {
+            weeklyAssign = wkRow;
+            resolvedInstitucion =
+              wkRow.sede_codigo === 'ESEQUIBO'
+                ? 'Esequibo (9:00 AM - 4:00 PM)'
+                : wkRow.sede_codigo === 'VICEPRESIDENCIA'
+                  ? 'Vicepresidencia (8:00 AM - 6:00 PM)'
+                  : (wkRow.area_nombre || wkRow.sede_codigo);
+            resolvedTurno = wkRow.hora_salida >= '18:00' ? 'COMPLETO' : 'Diurno';
+          }
+        }
+      } catch { }
+
+      const turno = resolvedTurno || 'Diurno';
+      const institucion = resolvedInstitucion || 'Sede Central';
       let notasToSave: string | null = earlyExitReason || null;
 
       // Validación obligatoria de justificante si el operador marca Salida antes de su hora oficial (hora Venezuela)
       if (!isManualAction && tipo.toLowerCase() === 'salida') {
         try {
-          const { data: cfgRows } = await db.from('config_horarios').select('clave, valor');
-          const cfgMap: Record<string, string> = {};
-          (cfgRows || []).forEach((c: any) => {
-            if (c?.clave) cfgMap[String(c.clave).toUpperCase()] = String(c.valor || '');
-          });
+          let scheduledExitMinutes: number;
+          let scheduleContextLabel = `Turno ${turno}`;
 
-          const shiftNorm = normalizeShiftLabel(turno);
-          // Horarios oficiales de salida (VET): Diurno/Mañana = 4:00 PM (16:00), Tiempo Completo/Mixto = 6:00 PM (18:00)
-          let scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_MANANA, 16 * 60);
-          if (shiftNorm === 'tarde') {
-            scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_TARDE, 19 * 60);
-          } else if (shiftNorm === 'mixto') {
-            scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_MIXTO, 18 * 60);
+          if (weeklyAssign?.hora_salida) {
+            scheduledExitMinutes = parseHhMmToMinutes(weeklyAssign.hora_salida, 16 * 60);
+            scheduleContextLabel = `${weeklyAssign.sede_codigo} (${weeklyAssign.hora_entrada}-${weeklyAssign.hora_salida})`;
+          } else {
+            const { data: cfgRows } = await db.from('config_horarios').select('clave, valor');
+            const cfgMap: Record<string, string> = {};
+            (cfgRows || []).forEach((c: any) => {
+              if (c?.clave) cfgMap[String(c.clave).toUpperCase()] = String(c.valor || '');
+            });
+
+            const shiftNorm = normalizeShiftLabel(turno);
+            // Horarios oficiales de salida (VET): Esequibo/Diurno = 4:00 PM (16:00), Vicepresidencia/Completo = 6:00 PM (18:00)
+            scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_MANANA, 16 * 60);
+            if (shiftNorm === 'tarde') {
+              scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_TARDE, 19 * 60);
+            } else if (shiftNorm === 'mixto') {
+              scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_MIXTO, 18 * 60);
+            }
           }
 
           const nowVetMinutes = getVenezuelaNowMinutes(nowIso);
@@ -1721,12 +1763,12 @@ export async function handleAsysAction(
                 scheduledExitTime: scheduledFormatted,
                 currentVetTime: formatVenezuelaTime(nowIso),
                 minutesEarly,
-                turno,
-                message: `Estás marcando salida ${minutesEarly} min antes de tu hora oficial (${scheduledFormatted}). Debes indicar el motivo o justificante (mínimo 8 caracteres).`,
+                turno: scheduleContextLabel,
+                message: `Estás marcando salida ${minutesEarly} min antes de tu hora oficial (${scheduledFormatted} · ${scheduleContextLabel}). Debes indicar el motivo o justificante (mínimo 8 caracteres).`,
               };
             }
             estado = 'Salida Anticipada';
-            notasToSave = `Salida anticipada (${minutesEarly} min antes · Turno ${turno}): ${earlyExitReason}`;
+            notasToSave = `Salida anticipada (${minutesEarly} min antes · ${scheduleContextLabel}): ${earlyExitReason}`;
           }
         } catch (cfgErr) {
           console.warn('Advertencia validando horario de salida anticipada:', cfgErr);
@@ -2301,7 +2343,7 @@ export async function handleAsysAction(
           if (row.clave === 'GPS_LONGITUD' && !isNaN(Number(row.valor))) lng = Number(row.valor);
           if (row.clave === 'GPS_RADIO_METROS' && !isNaN(Number(row.valor))) radius = Number(row.valor);
         }
-      } catch {}
+      } catch { }
       return {
         companyName: 'MINVH / CONSTRUCTORA DEL ALBA BOLIVARIANA C.A.',
         maxDistanceMeters: radius,

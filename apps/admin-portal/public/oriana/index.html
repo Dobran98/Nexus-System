@@ -198,7 +198,7 @@
             </div>
 
             <form onsubmit="enviarReporte(event)">
-              <!-- Fecha y doble turno -->
+              <!-- Fecha y jornada -->
               <div class="date-report-card">
                 <div class="form-group">
                   <label>
@@ -207,11 +207,10 @@
                   </label>
                   <input type="date" id="fechaReporte" required>
                 </div>
-                <label class="chk-doble">
-                  <input type="checkbox" id="chk-todoeldia">
-                  <span class="material-symbols-outlined" style="font-size:16px;">schedule</span>
-                  <b>Trabajé Todo el Día (Doble Turno)</b>
-                </label>
+                <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.25);font-size:12px;color:#93c5fd;">
+                  <span class="material-symbols-outlined" style="font-size:17px;">schedule</span>
+                  <span>Jornadas oficiales: <b>Esequibo (9:00 AM – 4:00 PM)</b> · <b>Vicepresidencia (8:00 AM – 6:00 PM)</b></span>
+                </div>
               </div>
 
               <!-- Bloques de campaña dinámicos -->
@@ -340,6 +339,67 @@
                 </table>
               </div>
             </div>
+
+            <!-- Cumplimiento de Metas por Modo -->
+            <div class="glass-card glass-card-padded" id="dash-metas-card" style="display:none;margin-top:var(--sp-lg);">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+                <div>
+                  <h3 style="margin:0;display:flex;align-items:center;gap:8px;">
+                    <span class="material-symbols-outlined" style="color:#fbbf24;">target</span>
+                    Cumplimiento de Metas por Modo
+                  </h3>
+                  <p class="muted" id="dash-metas-subtitle" style="font-size:12px;margin:4px 0 0 0;">Comparativa de avance vs. meta configurada por el Administrador</p>
+                </div>
+              </div>
+              <div id="dash-metas-list" style="display:flex;flex-direction:column;gap:12px;"></div>
+            </div>
+
+            <!-- Semáforo en Vivo ASYS ↔ Oriana -->
+            <div class="glass-card glass-card-padded" id="dash-semaforo-card" style="margin-top:var(--sp-lg);">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
+                <div>
+                  <h3 style="margin:0;display:flex;align-items:center;gap:8px;">
+                    <span class="material-symbols-outlined" style="color:#34d399;">traffic</span>
+                    Semáforo en Vivo: ASYS ↔ Oriana
+                  </h3>
+                  <p class="muted" style="font-size:12px;margin:4px 0 0 0;">
+                    Cruce en tiempo real entre personal que marcó entrada en ASYS y entregas de reporte en Oriana.
+                  </p>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <input type="date" id="semaforo-fecha" style="width:155px;padding:8px 10px;font-size:13px;" onchange="loadSemaforoCumplimiento()">
+                  <button type="button" class="btn btn-primary" onclick="loadSemaforoCumplimiento()" style="padding:8px 14px;font-size:12px;">
+                    <span class="material-symbols-outlined" style="font-size:16px;">refresh</span>
+                    Actualizar
+                  </button>
+                </div>
+              </div>
+
+              <div id="semaforo-kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:16px;"></div>
+
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;">
+                <div style="background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.25);border-radius:14px;padding:14px;">
+                  <h4 style="margin:0 0 10px 0;color:#fca5a5;font-size:13px;display:flex;align-items:center;gap:6px;">
+                    <span class="material-symbols-outlined" style="font-size:17px;">warning</span>
+                    Pendientes de Reportar Hoy (<span id="sem-cnt-pend">0</span>)
+                  </h4>
+                  <div id="semaforo-pendientes" style="max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;font-size:12px;">
+                    <span class="muted">Cargando cruce ASYS ↔ Oriana...</span>
+                  </div>
+                </div>
+
+                <div style="background:rgba(16,185,129,0.06);border:1px solid rgba(16,185,129,0.25);border-radius:14px;padding:14px;">
+                  <h4 style="margin:0 0 10px 0;color:#6ee7b7;font-size:13px;display:flex;align-items:center;gap:6px;">
+                    <span class="material-symbols-outlined" style="font-size:17px;">check_circle</span>
+                    Cumplieron con Reporte (<span id="sem-cnt-ok">0</span>)
+                  </h4>
+                  <div id="semaforo-cumplieron" style="max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;font-size:12px;">
+                    <span class="muted">Cargando...</span>
+                  </div>
+                </div>
+              </div>
+              <div id="semaforo-extra" style="margin-top:10px;font-size:12px;color:var(--on-surface-variant);"></div>
+            </div>
           </div>
 
           <!-- ════════════════════════════════════════════════════════════
@@ -451,7 +511,8 @@
                     <span class="material-symbols-outlined">expand_more</span>
                   </div>
                   <div class="ms-dropdown" id="ms-dropdown-turnos">
-                    <label class="ms-option"><input type="checkbox" value="MAÑANA" onchange="updateMsText('ms-dropdown-turnos','ms-text-turnos','Todos los turnos')"> MAÑANA</label>
+                    <label class="ms-option"><input type="checkbox" value="MAÑANA" onchange="updateMsText('ms-dropdown-turnos','ms-text-turnos','Todos los turnos')"> ESEQUIBO / DIURNO (9am-4pm)</label>
+                    <label class="ms-option"><input type="checkbox" value="COMPLETO" onchange="updateMsText('ms-dropdown-turnos','ms-text-turnos','Todos los turnos')"> VICEPRESIDENCIA (8am-6pm)</label>
                     <label class="ms-option"><input type="checkbox" value="TARDE"  onchange="updateMsText('ms-dropdown-turnos','ms-text-turnos','Todos los turnos')"> TARDE</label>
                   </div>
                 </div>
@@ -571,7 +632,8 @@
                     <span class="material-symbols-outlined">expand_more</span>
                   </div>
                   <div class="ms-dropdown" id="ms-dropdown-turnos-an">
-                    <label class="ms-option"><input type="checkbox" value="MAÑANA" onchange="updateMsText('ms-dropdown-turnos-an','ms-text-turnos-an','Todos los turnos')"> MAÑANA</label>
+                    <label class="ms-option"><input type="checkbox" value="MAÑANA" onchange="updateMsText('ms-dropdown-turnos-an','ms-text-turnos-an','Todos los turnos')"> ESEQUIBO / DIURNO (9am-4pm)</label>
+                    <label class="ms-option"><input type="checkbox" value="COMPLETO" onchange="updateMsText('ms-dropdown-turnos-an','ms-text-turnos-an','Todos los turnos')"> VICEPRESIDENCIA (8am-6pm)</label>
                     <label class="ms-option"><input type="checkbox" value="TARDE"  onchange="updateMsText('ms-dropdown-turnos-an','ms-text-turnos-an','Todos los turnos')"> TARDE</label>
                   </div>
                 </div>
@@ -644,8 +706,8 @@
           <div id="tab-exportar" class="section-tab">
             <div class="tab-header">
               <div>
-                <h2>Exportar Base de Datos</h2>
-                <p class="muted">Descargue registros en formato Excel.</p>
+                <h2>Exportar Base de Datos (.xlsx Multi-Pestaña)</h2>
+                <p class="muted">Descarga un libro Excel real con Resumen de Indicadores, Ranking de Operadores, Base Completa con variables expandidas y una hoja por Indicador.</p>
               </div>
             </div>
 
@@ -807,36 +869,125 @@
               <p id="rules-cfg-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
             </div>
 
-            <!-- Hojas Dinámicas por Modo de Trabajo Card -->
-            <div class="glass-card glass-card-padded" style="max-width:620px;margin:var(--sp-lg) auto 0;">
-              <h3>Hojas Dinámicas por Modo de Trabajo <span class="badge badge-manana" style="margin-left:6px;">Admin</span></h3>
+            <!-- Indicadores Macro por Modo Card (Supabase Nativo) -->
+            <div class="glass-card glass-card-padded" style="max-width:680px;margin:var(--sp-lg) auto 0;">
+              <h3>Indicadores Macro por Modo <span class="badge badge-manana" style="margin-left:6px;">Supabase</span></h3>
               <p class="muted" style="margin-bottom:var(--sp-md);font-size:13px;line-height:1.5;">
-                Las hojas de cálculo se crean y actualizan <b>por Modo de Trabajo</b> (ej. <i>Modo_LLAMADAS</i>, <i>Modo_ISSABEL</i>, <i>Modo_1X10</i>, <i>Modo_ANALISTA</i>).
-                Los <b>indicadores y variables de evaluación</b> se configuran como <b>columnas</b> dentro de cada hoja, junto con los datos de operador, fecha, turno, estados y detalles.
+                Agrupe cada <b>Modo de Trabajo</b> bajo un <b>Indicador Macro</b>. Al exportar el Excel multi-pestaña, se generará automáticamente una pestaña dedicada por indicador con sus variables de evaluación expandidas como columnas.
               </p>
-              <button class="btn btn-primary btn-lg" onclick="generarHojasPorModo()" style="width:100%;margin-bottom:var(--sp-sm);">
-                <span class="material-symbols-outlined">sync</span>
-                Sincronizar Hojas por Modo de Trabajo
-              </button>
-              <div style="border-top:1px solid var(--outline-variant);margin:var(--sp-md) 0;padding-top:var(--sp-sm);">
-                <p class="muted" style="font-size:12px;margin-bottom:var(--sp-sm);">
-                  Configuración de Indicadores / Agrupaciones personalizadas por Modo:
-                </p>
-                <div id="ind-list-container" style="display:flex;flex-direction:column;gap:8px;margin-bottom:var(--sp-md);"></div>
-                <div style="display:flex;gap:8px;">
-                  <button type="button" class="btn btn-secondary btn-mini" onclick="addIndRow()">
-                    <span class="material-symbols-outlined" style="font-size:15px;">add</span> Añadir indicador
-                  </button>
-                  <button class="btn btn-success btn-sm" onclick="saveInd()" style="flex:1;">
-                    <span class="material-symbols-outlined">save</span> Guardar Indicadores
-                  </button>
-                </div>
+              <div id="ind-list-container" style="display:flex;flex-direction:column;gap:8px;margin-bottom:var(--sp-md);"></div>
+              <div style="display:flex;gap:8px;">
+                <button type="button" class="btn btn-secondary btn-mini" onclick="addIndRow()">
+                  <span class="material-symbols-outlined" style="font-size:15px;">add</span> Añadir indicador
+                </button>
+                <button class="btn btn-success btn-sm" onclick="saveInd()" style="flex:1;">
+                  <span class="material-symbols-outlined">save</span> Guardar Indicadores
+                </button>
               </div>
               <p id="ind-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
             </div>
 
+            <!-- Metas Diarias por Modo Card (Admin / Coordinador) -->
+            <div class="glass-card glass-card-padded" style="max-width:680px;margin:var(--sp-lg) auto 0;">
+              <h3 style="display:flex;align-items:center;gap:8px;">
+                <span class="material-symbols-outlined" style="color:#fbbf24;">target</span>
+                Metas Diarias por Modo
+                <span class="badge badge-manana" style="margin-left:6px;">Admin / Coord</span>
+              </h3>
+              <p class="muted" style="margin-bottom:var(--sp-md);font-size:13px;line-height:1.5;">
+                Establezca la meta diaria esperada para cada modo de trabajo y seleccione qué variable la mide (ej. <i>Llamadas Efectivas</i>, <i>Fichas</i> o <i>RECLASIFICACIONES</i>). El Dashboard mostrará barras de progreso en vivo.
+              </p>
+              <div id="metas-list-container" style="display:flex;flex-direction:column;gap:10px;margin-bottom:var(--sp-md);"></div>
+              <button class="btn btn-success btn-lg" onclick="saveMetasModos()" style="width:100%;">
+                <span class="material-symbols-outlined">save</span>
+                Guardar Metas por Modo
+              </button>
+              <p id="metas-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
+            </div>
+
+            <!-- Personalizador Completo de Mensajes Telegram por Modo -->
+            <div class="glass-card glass-card-padded" style="max-width:740px;margin:var(--sp-lg) auto 0;border:1px solid rgba(59,130,246,0.35);">
+              <h3 style="display:flex;align-items:center;gap:8px;">
+                <span class="material-symbols-outlined" style="color:#60a5fa;">tune</span>
+                Personalización de Mensajes de Telegram por Modo
+                <span class="badge badge-manana" style="margin-left:6px;">Coord / Admin</span>
+              </h3>
+              <p class="muted" style="margin-bottom:var(--sp-md);font-size:13px;line-height:1.5;">
+                Controle con precisión <b>qué modos emiten mensaje al grupo de Telegram</b>, <b>qué campos se muestran u ocultan</b> y en <b>qué orden aparecen</b>. Desactivar u ocultar campos aquí <b>nunca afecta la base de datos ni las descargas en Excel</b>.
+              </p>
+
+              <div class="form-group">
+                <label>Modo a Personalizar</label>
+                <select id="tg-tpl-modo-select" onchange="handleTgTplModeChange()">
+                  <option value="__DEFAULT__">🌐 Plantilla General (Por Defecto)</option>
+                </select>
+              </div>
+
+              <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:12px 14px;border-radius:12px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.1);margin-bottom:14px;">
+                <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;cursor:pointer;color:#93c5fd;">
+                  <input type="checkbox" id="tg-tpl-enviar" onchange="updateTgTplStateAndPreview()" checked>
+                  Emitir mensaje a Telegram cuando se reporte este modo
+                </label>
+                <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                  <input type="checkbox" id="tg-tpl-header" onchange="updateTgTplStateAndPreview()" checked>
+                  Mostrar encabezado
+                </label>
+                <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                  <input type="checkbox" id="tg-tpl-pie" onchange="updateTgTplStateAndPreview()" checked>
+                  Mostrar totales / pie
+                </label>
+              </div>
+
+              <div id="tg-tpl-suppressed-banner" class="hidden" style="padding:12px 14px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);color:#fcd34d;font-size:12px;margin-bottom:14px;">
+                🔇 <b>Emisión a Telegram desactivada para este modo:</b> los operadores podrán cargar sus reportes normalmente, todo quedará guardado en Supabase y descargable en Excel, pero no se enviará mensaje al chat de Telegram.
+              </div>
+
+              <div id="tg-tpl-details-box">
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:14px;">
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-size:12px;">Título del Encabezado (opcional)</label>
+                    <input type="text" id="tg-tpl-titulo" class="free-text" placeholder="Ej: REPORTE DE OPERATIVIDAD" oninput="updateTgTplStateAndPreview()">
+                  </div>
+                  <div class="form-group" style="margin:0;">
+                    <label style="font-size:12px;">Texto de Pie de Mensaje (opcional)</label>
+                    <input type="text" id="tg-tpl-texto-pie" class="free-text" placeholder="Ej: Sala Nacional · Nexus" oninput="updateTgTplStateAndPreview()">
+                  </div>
+                </div>
+
+                <!-- Variables específicas del modo a mostrar/ocultar -->
+                <div id="tg-tpl-vars-box" class="hidden" style="background:rgba(255,255,255,0.03);padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,0.08);margin-bottom:14px;">
+                  <label style="font-size:12px;font-weight:700;color:var(--secondary);display:block;margin-bottom:8px;">
+                    Variables de este modo visibles en Telegram (desmarque las que desee ocultar solo del mensaje):
+                  </label>
+                  <div id="tg-tpl-vars-checks" style="display:flex;flex-wrap:wrap;gap:10px;"></div>
+                </div>
+
+                <!-- Orden y visibilidad de bloques -->
+                <div style="background:rgba(255,255,255,0.03);padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,0.08);margin-bottom:14px;">
+                  <label style="font-size:12px;font-weight:700;display:block;margin-bottom:8px;">
+                    Orden, visibilidad, emoji y etiqueta de cada sección del mensaje:
+                  </label>
+                  <div id="tg-tpl-blocks-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+                </div>
+
+                <!-- Vista previa en vivo -->
+                <div style="background:#0b141a;border:1px solid rgba(59,130,246,0.25);border-radius:14px;padding:14px;margin-bottom:14px;">
+                  <div style="font-size:11px;font-weight:700;color:#60a5fa;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:8px;">
+                    Vista Previa del Mensaje en Telegram
+                  </div>
+                  <pre id="tg-tpl-preview" style="margin:0;white-space:pre-wrap;font-family:'Plus Jakarta Sans',sans-serif;font-size:12.5px;line-height:1.5;color:#e2e8f0;"></pre>
+                </div>
+              </div>
+
+              <button class="btn btn-primary btn-lg" onclick="saveTgTemplate()" style="width:100%;">
+                <span class="material-symbols-outlined">save</span>
+                Guardar Personalización de Mensaje
+              </button>
+              <p id="tg-tpl-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
+            </div>
+
             <!-- Repositorio de Emojis Card (Admin) -->
-            <div class="glass-card glass-card-padded" style="max-width:620px;margin:var(--sp-lg) auto 0;">
+            <div class="glass-card glass-card-padded" style="max-width:680px;margin:var(--sp-lg) auto 0;">
               <h3>Repositorio de Emojis <span class="badge badge-manana" style="margin-left:6px;">Admin</span></h3>
               <p class="muted" style="margin-bottom:var(--sp-md);font-size:13px;line-height:1.5;">
                 Configure el emoji que usará el bot para cada <b>variable</b>, <b>modo</b> o <b>campaña</b>.
@@ -853,12 +1004,11 @@
               <p id="emoji-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
             </div>
 
-            <!-- Reportes Programados Card (Admin) -->
-            <div class="glass-card glass-card-padded" style="max-width:620px;margin:var(--sp-lg) auto 0;">
-              <h3>Reportes Programados <span class="badge badge-manana" style="margin-left:6px;">Admin</span></h3>
+            <!-- Destinatarios de Balances Telegram Card (Admin) -->
+            <div class="glass-card glass-card-padded" style="max-width:680px;margin:var(--sp-lg) auto 0;">
+              <h3>Destinatarios de Reportes Telegram <span class="badge badge-manana" style="margin-left:6px;">Admin</span></h3>
               <p class="muted" style="margin-bottom:var(--sp-md);font-size:13px;line-height:1.5;">
-                El bot enviará un <b>consolidado diario</b> y uno <b>semanal</b> a los Chat IDs de Telegram que indique.
-                Luego presione <b>Instalar Triggers</b> una vez para activar el envío automático.
+                Registre los Chat IDs autorizados de coordinadores y administradores para el envío de balances consolidados en Supabase.
               </p>
               <div id="dest-list-container" style="display:flex;flex-direction:column;gap:8px;margin-bottom:var(--sp-md);"></div>
               <button type="button" class="btn btn-secondary btn-mini" onclick="addDestRow()" style="margin-bottom:var(--sp-md);">
@@ -867,10 +1017,6 @@
               <button class="btn btn-success btn-lg" onclick="saveDest()" style="width:100%;">
                 <span class="material-symbols-outlined">save</span>
                 Guardar Destinatarios
-              </button>
-              <button class="btn btn-primary btn-lg" onclick="instalarTriggers()" style="width:100%;margin-top:var(--sp-sm);">
-                <span class="material-symbols-outlined">schedule</span>
-                Instalar Triggers
               </button>
               <p id="dest-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
             </div>

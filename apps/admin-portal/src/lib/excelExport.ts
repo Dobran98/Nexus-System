@@ -195,9 +195,23 @@ function buildZipStore(entries: Array<{ name: string; data: Uint8Array }>): Uint
   return out;
 }
 
-export function downloadXlsxWorkbook(filename: string, sheets: ExcelSheet[]): void {
+export function buildXlsxUint8Array(sheets: ExcelSheet[]): Uint8Array {
   const encoder = new TextEncoder();
   const safeSheets = sheets.length > 0 ? sheets : [{ name: 'Datos', columns: [{ key: 'info', header: 'Info' }], rows: [] }];
+
+  // Garantizar nombres de pestañas únicos (Excel rechaza pestañas duplicadas)
+  const usedNames = new Set<string>();
+  const uniqueSheetNames = safeSheets.map((s) => {
+    const base = sanitizeSheetName(s.name);
+    let candidate = base;
+    let counter = 2;
+    while (usedNames.has(candidate.toLowerCase())) {
+      const suffix = ` ${counter++}`;
+      candidate = base.slice(0, Math.max(1, 31 - suffix.length)) + suffix;
+    }
+    usedNames.add(candidate.toLowerCase());
+    return candidate;
+  });
 
   const sheetOverrides = safeSheets
     .map(
@@ -222,10 +236,10 @@ export function downloadXlsxWorkbook(filename: string, sheets: ExcelSheet[]): vo
     `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
     `</Relationships>`;
 
-  const workbookSheetsXml = safeSheets
+  const workbookSheetsXml = uniqueSheetNames
     .map(
-      (s, i) =>
-        `<sheet name="${escapeXml(sanitizeSheetName(s.name))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`
+      (name, i) =>
+        `<sheet name="${escapeXml(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`
     )
     .join('');
 
@@ -289,7 +303,11 @@ export function downloadXlsxWorkbook(filename: string, sheets: ExcelSheet[]): vo
     });
   });
 
-  const zipBytes = buildZipStore(zipEntries);
+  return buildZipStore(zipEntries);
+}
+
+export function downloadXlsxWorkbook(filename: string, sheets: ExcelSheet[]): void {
+  const zipBytes = buildXlsxUint8Array(sheets);
   const blob = new Blob([zipBytes.buffer as ArrayBuffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });

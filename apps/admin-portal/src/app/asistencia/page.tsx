@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation';
 import { getUserRbacContext, checkModuleAccessAsync, canAccessModal } from '@/lib/rbac';
 import { ModuleBlockedScreen } from '@/components/ModuleBlockedScreen';
 import { ModuleManualButton } from '@/components/ModuleManualButton';
+import { AsysWeeklyScheduleButton } from '@/components/AsysWeeklyScheduleButton';
 
 export const metadata = {
   title: 'ASYS — Control y Registro de Asistencia | Nexus Intranet',
@@ -70,6 +71,7 @@ export default async function AsistenciaPortalPage() {
         </div>
 
         <div className="flex items-center space-x-3 text-xs text-slate-400">
+          {rbac.isSupervisorOrAbove && <AsysWeeklyScheduleButton />}
           {canManualesModal && <ModuleManualButton initialModuleId="asys" />}
           {canProfileMod && (
             <Link
