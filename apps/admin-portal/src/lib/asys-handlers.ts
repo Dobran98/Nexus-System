@@ -278,48 +278,141 @@ async function computeAdminStats(db: any, users: any[], startDate?: string, endD
   };
 }
 
+function enumerateYmdRange(startYmd: string, endYmd: string): string[] {
+  if (!startYmd || !endYmd) return [];
+  const start = new Date(`${startYmd}T12:00:00Z`);
+  const end = new Date(`${endYmd}T12:00:00Z`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) return [];
+  const dates: string[] = [];
+  const cur = new Date(start);
+  let guard = 0;
+  while (cur <= end && guard < 370) {
+    dates.push(cur.toISOString().slice(0, 10));
+    cur.setUTCDate(cur.getUTCDate() + 1);
+    guard++;
+  }
+  return dates;
+}
+
+function getDayOfWeekFromYmd(ymd: string): number {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  return Number.isNaN(d.getTime()) ? -1 : d.getUTCDay();
+}
+
+function normalizeShiftLabel(raw: any): string {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s.includes('mañ') || s.includes('man')) return 'mañana';
+  if (s.includes('tard')) return 'tarde';
+  if (s.includes('mix') || s.includes('comp')) return 'mixto';
+  return s;
+}
+
+function buildUserAliasLookup(users: any[]) {
+  const aliasToUser = new Map<string, any>();
+  const nameToUser = new Map<string, any>();
+  users.forEach((u) => {
+    const keys = [u.userId, u.id, u.idUser, u.usuario, u.email]
+      .map((k) => String(k || '').trim())
+      .filter(Boolean);
+    keys.forEach((k) => {
+      aliasToUser.set(k, u);
+      aliasToUser.set(k.toLowerCase(), u);
+    });
+    const normName = String(u.name || '').trim().toLowerCase();
+    if (normName) nameToUser.set(normName, u);
+  });
+  return {
+    resolve(rawId: any, rawName?: any): any | null {
+      const idStr = String(rawId || '').trim();
+      if (idStr) {
+        const direct = aliasToUser.get(idStr) || aliasToUser.get(idStr.toLowerCase());
+        if (direct) return direct;
+      }
+      const nameStr = String(rawName || '').trim().toLowerCase();
+      if (nameStr) {
+        const byName = nameToUser.get(nameStr);
+        if (byName) return byName;
+      }
+      return null;
+    },
+  };
+}
+
+function computePairedHoursMillis(dayRecords: Array<{ tsMs: number; tipo: string }>): number {
+  const sorted = [...dayRecords].sort((a, b) => a.tsMs - b.tsMs);
+  let totalMs = 0;
+  let openEntryMs: number | null = null;
+  for (const rec of sorted) {
+    const isEntrada = String(rec.tipo || '').toLowerCase() === 'entrada';
+    if (isEntrada) {
+      if (openEntryMs === null) openEntryMs = rec.tsMs;
+    } else {
+      if (openEntryMs !== null && rec.tsMs >= openEntryMs) {
+        totalMs += rec.tsMs - openEntryMs;
+        openEntryMs = null;
+      }
+    }
+  }
+  return totalMs;
+}
+
 async function computeHoursReport(db: any, startDate?: string, endDate?: string, areaFilter?: string[]) {
   const today = getVenezuelaDateYmd();
   const start = startDate || today;
   const end = endDate || today;
 
-  const { data: rows } = await db
-    .from('asistencias')
-    .select('*')
-    .gte('timestamp', vetDayStartIso(start))
-    .lte('timestamp', vetDayEndIso(end))
-    .order('timestamp', { ascending: true });
+  const [{ data: rows }, allUsers] = await Promise.all([
+    db
+      .from('asistencias')
+      .select('*')
+      .gte('timestamp', vetDayStartIso(start))
+      .lte('timestamp', vetDayEndIso(end))
+      .order('timestamp', { ascending: true }),
+    fetchUsersList(db, true),
+  ]);
 
   if (!rows || rows.length === 0) return [];
+  const lookup = buildUserAliasLookup(allUsers);
+  const allDates = enumerateYmdRange(start, end);
+  const workDaysCount = Math.max(
+    1,
+    allDates.filter((d) => {
+      const dow = getDayOfWeekFromYmd(d);
+      return dow >= 1 && dow <= 5 && d <= today;
+    }).length || allDates.length
+  );
 
   const userMap: Record<string, any> = {};
   rows.forEach((r: any) => {
-    const uid = r.id_usuario || 'unknown';
+    const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
+    const uid = matched?.userId || r.id_usuario || 'unknown';
     if (!userMap[uid]) {
       userMap[uid] = {
         userId: uid,
-        name: r.nombre_completo || uid,
-        institucion: r.institucion || 'Sede Central',
-        turno: r.turno || 'Mañana',
-        checks: [],
-        daysSet: new Set<string>(),
+        name: matched?.name || r.nombre_completo || uid,
+        institucion: matched?.institucion || r.institucion || 'Sede Central',
+        turno: matched?.turno || r.turno || 'Mañana',
+        byDay: {} as Record<string, Array<{ tsMs: number; tipo: string }>>,
       };
     }
-    userMap[uid].checks.push(r);
-    if (r.timestamp) userMap[uid].daysSet.add(getVenezuelaDateYmd(r.timestamp));
+    const rawTs = r.timestamp || r.created_at;
+    const ymd = rawTs ? getVenezuelaDateYmd(rawTs) : '';
+    const tsMs = rawTs ? new Date(rawTs).getTime() : NaN;
+    if (ymd && !Number.isNaN(tsMs)) {
+      if (!userMap[uid].byDay[ymd]) userMap[uid].byDay[ymd] = [];
+      userMap[uid].byDay[ymd].push({ tsMs, tipo: r.tipo || 'Entrada' });
+    }
   });
 
-  const totalRangeDays = Math.max(
-    1,
-    Math.round((new Date(end).getTime() - new Date(start).getTime()) / (1000 * 60 * 60 * 24)) + 1
-  );
-
   return Object.values(userMap).map((u: any) => {
-    const entradas = u.checks.filter((c: any) => c.tipo === 'Entrada').length;
-    const salidas = u.checks.filter((c: any) => c.tipo === 'Salida').length;
-    const daysWorked = u.daysSet.size;
-    const absentDaysCount = Math.max(0, totalRangeDays - daysWorked);
-    const totalHours = Number((Math.max(Math.min(entradas, salidas), daysWorked) * 6).toFixed(1));
+    const dayKeys = Object.keys(u.byDay);
+    const daysWorked = dayKeys.length;
+    const absentDaysCount = Math.max(0, workDaysCount - daysWorked);
+    let totalMs = 0;
+    for (const d of dayKeys) {
+      totalMs += computePairedHoursMillis(u.byDay[d]);
+    }
+    const totalHours = Number((totalMs / (1000 * 60 * 60)).toFixed(2));
     return {
       userId: u.userId,
       name: u.name,
@@ -331,6 +424,517 @@ async function computeHoursReport(db: any, startDate?: string, endDate?: string,
       areas: areaFilter || ['Todas'],
     };
   });
+}
+
+async function computeCompleteAttendanceReport(
+  db: any,
+  startDate?: string,
+  endDate?: string,
+  isSuperAdminCaller = true
+) {
+  const today = getVenezuelaDateYmd();
+  const start = startDate || today;
+  const end = endDate || today;
+  const dates = enumerateYmdRange(start, end);
+  if (dates.length === 0) return [];
+
+  const [users, attRes, dutiesRes, permRes, subRes] = await Promise.all([
+    fetchUsersList(db, isSuperAdminCaller),
+    db
+      .from('asistencias')
+      .select('timestamp, created_at, id_usuario, nombre_completo, turno, institucion, tipo, estado, distancia, notas')
+      .gte('timestamp', vetDayStartIso(start))
+      .lte('timestamp', vetDayEndIso(end))
+      .order('timestamp', { ascending: true }),
+    db.from('guardias').select('*').gte('fecha', start).lte('fecha', end),
+    db.from('permisos').select('*'),
+    db.from('suplencias').select('*'),
+  ]);
+
+  const activeUsers = users.filter(
+    (u: any) =>
+      String(u.estado || 'Activo').toLowerCase() === 'activo' &&
+      !String(u.role || '').toLowerCase().includes('superadmin')
+  );
+  const usersById = new Map<string, any>();
+  activeUsers.forEach((u: any) => usersById.set(String(u.userId), u));
+  const lookup = buildUserAliasLookup(users);
+
+  // Mapear guardias por fecha YYYY-MM-DD
+  const dutyByDate = new Map<string, any>();
+  (dutiesRes.data || []).forEach((g: any) => {
+    const ymd = formatDateYmd(g.fecha);
+    if (ymd) dutyByDate.set(ymd, mapDutyRow(g));
+  });
+
+  // Mapear permisos aprobados por canonicalUserId-date
+  const permLookup = new Map<string, string>();
+  (permRes.data || []).forEach((p: any) => {
+    const st = String(p.estado || '').toLowerCase();
+    if (!st.startsWith('aprobad')) return;
+    const pStart = formatDateYmd(p.fecha_inicio);
+    const pEnd = formatDateYmd(p.fecha_fin) || pStart;
+    if (!pStart) return;
+    const matched = lookup.resolve(p.user_id, p.nombre_usuario);
+    const canonicalId = matched?.userId || String(p.user_id || '').trim();
+    if (!canonicalId) return;
+    for (const d of enumerateYmdRange(pStart, pEnd)) {
+      if (d >= start && d <= end) {
+        const desc = [p.tipo_permiso || 'Permiso', p.comentarios || ''].filter(Boolean).join(' - ');
+        permLookup.set(`${canonicalId}-${d}`, desc);
+      }
+    }
+  });
+
+  // Mapear suplencias aprobadas por canonicalTitularId-date
+  const subLookup = new Map<string, string>();
+  (subRes.data || []).forEach((s: any) => {
+    const st = String(s.estado || '').toLowerCase();
+    if (!st.startsWith('aprobad')) return;
+    const sStart = formatDateYmd(s.desde);
+    const sEnd = formatDateYmd(s.hasta) || sStart;
+    if (!sStart) return;
+    const matchedTitular = lookup.resolve(s.titular_id, s.nombre_titular);
+    const canonicalTitular = matchedTitular?.userId || String(s.titular_id || '').trim();
+    const matchedSup = lookup.resolve(s.suplente_id, s.nombre_suplente);
+    const supName = matchedSup?.name || s.nombre_suplente || 'Suplente';
+    if (!canonicalTitular) return;
+    for (const d of enumerateYmdRange(sStart, sEnd)) {
+      if (d >= start && d <= end) {
+        subLookup.set(`${canonicalTitular}-${d}`, `Cubierto por ${supName}`);
+      }
+    }
+  });
+
+  // Agrupar marcaciones reales por canonicalUserId-date (en hora oficial de Venezuela)
+  const attMap = new Map<
+    string,
+    Array<{ tipo: string; timeStr: string; tsMs: number; estado: string; notas: string }>
+  >();
+
+  (attRes.data || []).forEach((r: any) => {
+    const rawTs = r.timestamp || r.created_at;
+    if (!rawTs) return;
+    const ymd = getVenezuelaDateYmd(rawTs);
+    if (!ymd || ymd < start || ymd > end) return;
+    const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
+    const canonicalId = matched?.userId || String(r.id_usuario || r.nombre_completo || 'unknown').trim();
+
+    if (!usersById.has(canonicalId)) {
+      usersById.set(canonicalId, {
+        userId: canonicalId,
+        name: matched?.name || r.nombre_completo || canonicalId,
+        institucion: matched?.institucion || r.institucion || 'Sede Central',
+        turno: matched?.turno || r.turno || 'Mañana',
+        role: matched?.role || 'Operador',
+        estado: matched?.estado || 'Activo',
+      });
+    }
+
+    const key = `${canonicalId}-${ymd}`;
+    if (!attMap.has(key)) attMap.set(key, []);
+    attMap.get(key)!.push({
+      tipo: String(r.tipo || 'Entrada'),
+      timeStr: formatVenezuelaTime(rawTs),
+      tsMs: new Date(rawTs).getTime(),
+      estado: String(r.estado || 'Correcto'),
+      notas: String(r.notas || ''),
+    });
+  });
+
+  const report: Array<{
+    date: string;
+    tipoDia: string;
+    horaEntrada: string;
+    horaSalida: string;
+    name: string;
+    institucion: string;
+    turno: string;
+    status: string;
+    comentarios: string;
+  }> = [];
+
+  for (const dateStr of dates) {
+    const dow = getDayOfWeekFromYmd(dateStr);
+    const duty = dutyByDate.get(dateStr);
+
+    usersById.forEach((user, userId) => {
+      const key = `${userId}-${dateStr}`;
+      const hasRecords = attMap.has(key);
+      const userShift = normalizeShiftLabel(user.turno);
+      let shouldInclude = false;
+
+      if (duty) {
+        const dutyShift = normalizeShiftLabel(duty.turno);
+        if (!dutyShift || dutyShift === 'mixto' || userShift === 'mixto' || userShift === dutyShift) {
+          shouldInclude = true;
+        }
+      } else if (dow >= 1 && dow <= 5) {
+        if (!userShift || userShift === 'mañana' || userShift === 'tarde' || userShift === 'mixto') {
+          shouldInclude = true;
+        }
+      }
+
+      // Siempre incluir si la persona efectivamente marcó ese día o tuvo permiso/suplencia
+      if (hasRecords || permLookup.has(key) || subLookup.has(key)) {
+        shouldInclude = true;
+      }
+
+      if (!shouldInclude) return;
+
+      let horaEntrada = '';
+      let horaSalida = '';
+      let status = 'Ausente';
+      let comentarios = '';
+
+      if (hasRecords) {
+        const recs = [...(attMap.get(key) || [])].sort((a, b) => a.tsMs - b.tsMs);
+        const entries = recs.filter((r) => r.tipo.toLowerCase() === 'entrada');
+        const exits = recs.filter((r) => r.tipo.toLowerCase() === 'salida');
+        if (entries.length > 0) horaEntrada = entries[0].timeStr;
+        if (exits.length > 0) horaSalida = exits[exits.length - 1].timeStr;
+        status = 'Presente';
+        const extraNotes = recs
+          .map((r) => (r.estado && r.estado !== 'Correcto' ? r.estado : r.notas))
+          .filter(Boolean);
+        if (extraNotes.length > 0) {
+          comentarios = Array.from(new Set(extraNotes)).join(' | ');
+        }
+      } else if (subLookup.has(key)) {
+        status = 'Suplencia';
+        comentarios = subLookup.get(key) || '';
+      } else if (permLookup.has(key)) {
+        status = 'Permiso';
+        comentarios = permLookup.get(key) || '';
+      } else if (duty && String(duty.categoria || '').toLowerCase() === 'feriado') {
+        status = 'Feriado';
+      }
+
+      report.push({
+        date: dateStr,
+        tipoDia: duty ? duty.categoria || 'Guardia' : 'Día Laborable Normal (L-V)',
+        horaEntrada,
+        horaSalida,
+        name: user.name || userId,
+        institucion: user.institucion || 'Sede Central',
+        turno: user.turno || 'N/A',
+        status,
+        comentarios,
+      });
+    });
+  }
+
+  return report.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+}
+
+async function computeDetailedHoursReport(
+  db: any,
+  userId: string,
+  startDate?: string,
+  endDate?: string
+) {
+  const today = getVenezuelaDateYmd();
+  const start = startDate || today;
+  const end = endDate || today;
+  const uid = String(userId || '').trim();
+  if (!uid) return { workedDays: [], absentDates: [] };
+
+  const [aliases, dutiesRes] = await Promise.all([
+    resolveUserIdentifiers(db, uid),
+    db.from('guardias').select('*').gte('fecha', start).lte('fecha', end),
+  ]);
+
+  let attQuery = db
+    .from('asistencias')
+    .select('timestamp, created_at, id_usuario, tipo, estado')
+    .gte('timestamp', vetDayStartIso(start))
+    .lte('timestamp', vetDayEndIso(end))
+    .order('timestamp', { ascending: true });
+
+  attQuery = aliases.length > 1 ? attQuery.in('id_usuario', aliases) : attQuery.eq('id_usuario', uid);
+  const { data: rows } = await attQuery;
+
+  const dailyMap: Record<
+    string,
+    { records: Array<{ tsMs: number; tipo: string; timeStr: string }>; entries: string[]; exits: string[] }
+  > = {};
+
+  (rows || []).forEach((r: any) => {
+    const rawTs = r.timestamp || r.created_at;
+    if (!rawTs) return;
+    const ymd = getVenezuelaDateYmd(rawTs);
+    const tsMs = new Date(rawTs).getTime();
+    if (!ymd || Number.isNaN(tsMs)) return;
+    const timeStr = formatVenezuelaTime(rawTs);
+    if (!dailyMap[ymd]) dailyMap[ymd] = { records: [], entries: [], exits: [] };
+    dailyMap[ymd].records.push({ tsMs, tipo: String(r.tipo || 'Entrada'), timeStr });
+  });
+
+  const workedDays = Object.entries(dailyMap)
+    .map(([date, day]) => {
+      day.records.sort((a, b) => a.tsMs - b.tsMs);
+      day.records.forEach((rec) => {
+        if (rec.tipo.toLowerCase() === 'entrada') day.entries.push(rec.timeStr);
+        else day.exits.push(rec.timeStr);
+      });
+      const totalMs = computePairedHoursMillis(day.records);
+      return {
+        date,
+        totalHours: Number((totalMs / (1000 * 60 * 60)).toFixed(2)),
+        entries: day.entries.join(', ') || '—',
+        exits: day.exits.join(', ') || '—',
+      };
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const workedSet = new Set(workedDays.map((d) => d.date));
+  const holidayDates = new Set(
+    (dutiesRes.data || [])
+      .filter((g: any) => String(g.categoria || '').toLowerCase() === 'feriado')
+      .map((g: any) => formatDateYmd(g.fecha))
+  );
+
+  const absentDates = enumerateYmdRange(start, end)
+    .filter((d) => {
+      const dow = getDayOfWeekFromYmd(d);
+      return dow >= 1 && dow <= 5 && d <= today && !holidayDates.has(d) && !workedSet.has(d);
+    })
+    .sort();
+
+  return { workedDays, absentDates };
+}
+
+async function computeComprehensiveReport(
+  db: any,
+  startDate?: string,
+  endDate?: string,
+  isSuperAdminCaller = true
+) {
+  const today = getVenezuelaDateYmd();
+  const start = startDate || today;
+  const end = endDate || today;
+
+  const [users, completeRows, attRes, warnRes, permRes, crossRes, dutiesRes] = await Promise.all([
+    fetchUsersList(db, isSuperAdminCaller),
+    computeCompleteAttendanceReport(db, start, end, isSuperAdminCaller),
+    db
+      .from('asistencias')
+      .select('*')
+      .gte('timestamp', vetDayStartIso(start))
+      .lte('timestamp', vetDayEndIso(end))
+      .order('timestamp', { ascending: true }),
+    db.from('amonestaciones').select('*').order('created_at', { ascending: false }).limit(500),
+    db.from('permisos').select('*').order('created_at', { ascending: false }).limit(500),
+    db.from('cross_turnos').select('*').order('created_at', { ascending: false }).limit(500),
+    db.from('guardias').select('*').gte('fecha', start).lte('fecha', end).order('fecha', { ascending: true }),
+  ]);
+
+  const activeUsers = users.filter(
+    (u: any) =>
+      String(u.estado || 'Activo').toLowerCase() === 'activo' &&
+      !String(u.role || '').toLowerCase().includes('superadmin')
+  );
+  const lookup = buildUserAliasLookup(users);
+  const allDates = enumerateYmdRange(start, end);
+  const diasLaborablesGlobales = allDates.filter((d) => {
+    const dow = getDayOfWeekFromYmd(d);
+    return dow >= 1 && dow <= 5;
+  }).length;
+
+  // Amonestaciones en el rango
+  const amonDetalle = (warnRes.data || [])
+    .filter((w: any) => {
+      const d = formatDateYmd(w.created_at);
+      return d >= start && d <= end;
+    })
+    .map((w: any) => ({
+      nombre: w.usuario_target_nombre || w.usuario_target_id || 'N/A',
+      tipo: w.tipo_nombre || 'Amonestación',
+      fecha: formatDateYmd(w.created_at),
+      descripcion: w.descripcion || '',
+      estado: w.estado || 'Activa',
+      origen: 'Sistema',
+    }));
+
+  // Inasistencias y Horas trabajadas a partir de completeRows + marcaciones reales
+  const statsByName: Record<string, any> = {};
+  activeUsers.forEach((u: any) => {
+    statsByName[u.name] = {
+      nombre: u.name,
+      institucion: u.institucion || 'Sede Central',
+      turno: u.turno || 'Mañana',
+      fechaInclusion: u.fechaInclusion || 'N/A',
+      diasLaborables: 0,
+      diasPresente: 0,
+      diasAusente: 0,
+      fechasAusencia: [] as string[],
+    };
+  });
+
+  completeRows.forEach((r) => {
+    if (!statsByName[r.name]) {
+      statsByName[r.name] = {
+        nombre: r.name,
+        institucion: r.institucion,
+        turno: r.turno,
+        fechaInclusion: 'N/A',
+        diasLaborables: 0,
+        diasPresente: 0,
+        diasAusente: 0,
+        fechasAusencia: [] as string[],
+      };
+    }
+    const item = statsByName[r.name];
+    item.diasLaborables++;
+    if (r.status === 'Presente') item.diasPresente++;
+    else if (r.status === 'Ausente') {
+      item.diasAusente++;
+      item.fechasAusencia.push(r.date);
+    }
+  });
+
+  const inasDetalle = Object.values(statsByName).map((it: any) => ({
+    nombre: it.nombre,
+    institucion: it.institucion,
+    turno: it.turno,
+    fechaInclusion: it.fechaInclusion,
+    diasLaborables: it.diasLaborables,
+    diasPresente: it.diasPresente,
+    diasAusente: it.diasAusente,
+    porcentajeAsistencia:
+      it.diasLaborables > 0 ? `${Math.round((it.diasPresente / it.diasLaborables) * 100)}%` : '0%',
+    fechasAusencia: it.fechasAusencia.join(', '),
+  }));
+
+  const totalDiasAusentes = inasDetalle.reduce((acc, it) => acc + it.diasAusente, 0);
+  const operadoresConAusencias = inasDetalle.filter((it) => it.diasAusente > 0).length;
+
+  // Permisos aprobados en rango
+  const permMensualMap: Record<string, { nombre: string; mes: string; total: number; tipos: string[] }> = {};
+  let totalPermisos = 0;
+  (permRes.data || []).forEach((p: any) => {
+    if (!String(p.estado || '').toLowerCase().startsWith('aprobad')) return;
+    const d = formatDateYmd(p.fecha_inicio);
+    if (!d || d < start || d > end) return;
+    totalPermisos++;
+    const nombre = p.nombre_usuario || p.user_id || 'Usuario';
+    const mes = d.slice(0, 7);
+    const key = `${nombre}__${mes}`;
+    if (!permMensualMap[key]) permMensualMap[key] = { nombre, mes, total: 0, tipos: [] };
+    permMensualMap[key].total++;
+    if (p.tipo_permiso) permMensualMap[key].tipos.push(p.tipo_permiso);
+  });
+
+  // Cross de turno aprobados en rango
+  const crossCounts: Record<string, { nombre: string; haCubierto: number; loCubrieron: number }> = {};
+  let totalCross = 0;
+  (crossRes.data || []).forEach((c: any) => {
+    if (!String(c.estado || '').toLowerCase().startsWith('aprobad')) return;
+    const d = formatDateYmd(c.fecha);
+    if (!d || d < start || d > end) return;
+    totalCross++;
+    const u1 = lookup.resolve(c.usuario_1_id)?.name || c.usuario_1_id || 'Usuario 1';
+    const u2 = lookup.resolve(c.usuario_2_id)?.name || c.usuario_2_id || 'Usuario 2';
+    if (!crossCounts[u1]) crossCounts[u1] = { nombre: u1, haCubierto: 0, loCubrieron: 0 };
+    if (!crossCounts[u2]) crossCounts[u2] = { nombre: u2, haCubierto: 0, loCubrieron: 0 };
+    crossCounts[u1].haCubierto++;
+    crossCounts[u2].loCubrieron++;
+  });
+
+  // Anomalías & horas trabajadas reales
+  const sinSalida: any[] = [];
+  const registroManual: any[] = [];
+  const fueraDeRango: any[] = [];
+  const rawAtt = attRes.data || [];
+
+  const attByUserDay: Record<string, { nombre: string; date: string; recs: any[] }> = {};
+  rawAtt.forEach((r: any) => {
+    const rawTs = r.timestamp || r.created_at;
+    if (!rawTs) return;
+    const ymd = getVenezuelaDateYmd(rawTs);
+    const hora = formatVenezuelaTime(rawTs);
+    const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
+    const nombre = matched?.name || r.nombre_completo || r.id_usuario || 'Usuario';
+    const est = String(r.estado || '');
+    if (est.toLowerCase().includes('manual')) {
+      registroManual.push({ nombre, tipo: r.tipo || 'Entrada', fecha: ymd, hora });
+    }
+    if (est.toLowerCase().includes('fuera de rango')) {
+      fueraDeRango.push({ nombre, tipo: r.tipo || 'Entrada', fecha: ymd, hora, distancia: Number(r.distancia || 0) });
+    }
+    const k = `${nombre}__${ymd}`;
+    if (!attByUserDay[k]) attByUserDay[k] = { nombre, date: ymd, recs: [] };
+    attByUserDay[k].recs.push({ ...r, _hora: hora });
+  });
+
+  Object.values(attByUserDay).forEach((entry) => {
+    const hasIn = entry.recs.some((r) => String(r.tipo || '').toLowerCase() === 'entrada');
+    const hasOut = entry.recs.some((r) => String(r.tipo || '').toLowerCase() === 'salida');
+    if (hasIn && !hasOut) {
+      const firstIn = entry.recs.find((r) => String(r.tipo || '').toLowerCase() === 'entrada');
+      sinSalida.push({ nombre: entry.nombre, fecha: entry.date, hora: firstIn?._hora || '' });
+    }
+  });
+
+  const hoursRows = await computeHoursReport(db, start, end);
+  const horasDetalle = hoursRows.map((h: any) => {
+    const mins = Math.round((Number(h.totalHours) || 0) * 60);
+    return {
+      nombre: h.name,
+      institucion: h.institucion,
+      turno: h.turno,
+      diasTrabajados: h.daysWorked,
+      diasAusentes: h.absentDaysCount,
+      horasTrabajadas: h.totalHours,
+      horasAdeudantes: 0,
+      minutosTrabajados: mins,
+      minutosAdeudantes: 0,
+      horasCompensadas: 0,
+      minutosCompensadas: 0,
+    };
+  });
+
+  const guardiasDetalle = (dutiesRes.data || []).map((g: any) => {
+    const d = formatDateYmd(g.fecha);
+    const asistentes = completeRows.filter((r) => r.date === d && r.status === 'Presente');
+    return {
+      fecha: d,
+      turno: g.turno_guardia || 'Mañana',
+      categoria: g.categoria || 'Guardia Ordinaria',
+      descripcion: g.descripcion || '',
+      asistentes: asistentes.length,
+      nombresAsistentes: asistentes.map((a) => a.name).join(', '),
+    };
+  });
+
+  return {
+    metadata: {
+      generadoEl: formatVenezuelaDateTime(),
+      periodo: { inicio: start, fin: end },
+      totalOperadores: activeUsers.length,
+      diasLaborablesGlobales,
+    },
+    entradasSalidas: completeRows,
+    amonestaciones: { resumen: { total: amonDetalle.length }, detalle: amonDetalle },
+    inasistencias: {
+      resumen: { totalDiasAusentes, operadoresConAusencias },
+      detalle: inasDetalle,
+    },
+    llegadasTarde: { resumen: { totalIncidencias: 0 }, detalle: [] },
+    permisos: {
+      resumen: { total: totalPermisos },
+      detalleMensual: Object.values(permMensualMap).map((pm) => ({
+        nombre: pm.nombre,
+        mes: pm.mes,
+        total: pm.total,
+        tiposStr: Array.from(new Set(pm.tipos)).join(', '),
+      })),
+    },
+    crossTurno: { resumen: { total: totalCross }, porUsuario: Object.values(crossCounts) },
+    horasTrabajadas: { detalle: horasDetalle },
+    anomalias: { sinSalida, registroManual, fueraDeRango },
+    guardias: { resumen: { total: guardiasDetalle.length }, detalle: guardiasDetalle },
+  };
 }
 
 async function computeAbsentees(db: any, users: any[]) {
@@ -1060,26 +1664,19 @@ export async function handleAsysAction(
       return computeHoursReport(db, args[0], args[1], Array.isArray(args[2]) ? args[2] : undefined);
     }
 
-    case 'getCompleteAttendanceReport':
+    case 'getCompleteAttendanceReport': {
+      return computeCompleteAttendanceReport(db, args[0], args[1], isSuperAdminCaller);
+    }
+
     case 'generateComprehensiveReport': {
-      return computeHoursReport(db, args[0], args[1]);
+      return computeComprehensiveReport(db, args[0], args[1], isSuperAdminCaller);
     }
 
     case 'getDetailedHoursReport': {
       const uid = String(args[0] || '');
       const start = args[1] || getVenezuelaDateYmd();
       const end = args[2] || getVenezuelaDateYmd();
-      const rows = await fetchAttendanceList(db, uid || 'admin', start, end);
-      const byDay: Record<string, { date: string; entries: number; exits: number; totalHours: string }> = {};
-      rows.forEach((r: any) => {
-        const d = formatDateYmd(r.timestampIso || r.timestamp);
-        if (!d) return;
-        if (!byDay[d]) byDay[d] = { date: d, entries: 0, exits: 0, totalHours: '0' };
-        if (r.type === 'Entrada') byDay[d].entries++;
-        else byDay[d].exits++;
-        byDay[d].totalHours = String(Math.max(Math.min(byDay[d].entries, byDay[d].exits) * 6, 0));
-      });
-      return Object.values(byDay);
+      return computeDetailedHoursReport(db, uid, start, end);
     }
 
     case 'getTodaysAbsentees': {

@@ -7473,6 +7473,18 @@ function generateXLSXReport(reportData) {
         XLSX.utils.book_append_sheet(wb, ws, sheetName);
     }
     
+    appendSheetFromArray(reportData.entradasSalidas || [], "Entradas y Salidas", {
+        date: "Fecha",
+        tipoDia: "Tipo de Día",
+        name: "Operador",
+        institucion: "Institución",
+        turno: "Turno",
+        horaEntrada: "Hora Entrada",
+        horaSalida: "Hora Salida",
+        status: "Estado",
+        comentarios: "Comentarios"
+    });
+    
     appendSheetFromArray(reportData.amonestaciones.detalle, "Amonestaciones", {
         nombre: "Operador",
         tipo: "Tipo de Amonestación",
