@@ -144,6 +144,11 @@ export default async function AdminHomePage() {
         hour12: true
       });
 
+      const latestTipoLower = String(latest.tipo || '').toLowerCase();
+      const isLatestAutoClose =
+        latestTipoLower.includes('cierre autom') ||
+        String(latest.estado || '').toLowerCase().includes('sin salida');
+
       if (isLatestEntrada) {
         attendanceState = {
           isDentro: true,
@@ -153,6 +158,16 @@ export default async function AdminHomePage() {
           lastTime: timeStr,
           statusBadgeText: `● DENTRO (Entrada ${timeStr})`,
           statusBadgeClass: 'bg-emerald-950/80 text-emerald-400 border-emerald-800/60 font-bold'
+        };
+      } else if (isLatestAutoClose) {
+        attendanceState = {
+          isDentro: false,
+          hasEntrada: true,
+          hasSalida: true,
+          lastTipo: 'Cierre Automático',
+          lastTime: null,
+          statusBadgeText: '● SIN SALIDA (Cierre Nocturno)',
+          statusBadgeClass: 'bg-indigo-950/80 text-indigo-300 border-indigo-700/70 font-bold'
         };
       } else {
         attendanceState = {

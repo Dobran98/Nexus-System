@@ -18,16 +18,26 @@ function addDaysYmd(ymd: string, days: number): string {
   return dt.toISOString().slice(0, 10);
 }
 
-export async function runAsysNightClose(db: any, actorLabel: string, lookbackDays = 14) {
+export async function runAsysNightClose(
+  db: any,
+  actorLabel: string,
+  lookbackDays = 14,
+  includeToday = false
+) {
   const todayVet = getVetYmd();
   const startYmd = addDaysYmd(todayVet, -Math.max(1, Math.min(30, lookbackDays)));
 
+  let attQuery = (db.from('asistencias') as any)
+    .select('id, timestamp, created_at, id_usuario, nombre_completo, turno, institucion, tipo, estado')
+    .gte('timestamp', `${startYmd}T00:00:00-04:00`)
+    .order('timestamp', { ascending: true });
+
+  if (!includeToday) {
+    attQuery = attQuery.lt('timestamp', `${todayVet}T00:00:00-04:00`);
+  }
+
   const [{ data: rows, error: attErr }, { data: users }, { data: profiles }] = await Promise.all([
-    (db.from('asistencias') as any)
-      .select('id, timestamp, created_at, id_usuario, nombre_completo, turno, institucion, tipo, estado')
-      .gte('timestamp', `${startYmd}T00:00:00-04:00`)
-      .lt('timestamp', `${todayVet}T00:00:00-04:00`)
-      .order('timestamp', { ascending: true }),
+    attQuery,
     (db.from('usuarios') as any).select('user_id, id_user, usuario, email, nombre_apellido, rol, sub_rol, turno, institucion, estado'),
     (db.from('profiles') as any).select('id, is_active'),
   ]);
@@ -40,6 +50,7 @@ export async function runAsysNightClose(db: any, actorLabel: string, lookbackDay
   });
 
   const activeUsersByAlias = new Map<string, any>();
+  const activeUsersByName = new Map<string, any>();
   const coordinators: Array<{ userId: string; email: string }> = [];
 
   (users || []).forEach((u: any) => {
@@ -52,6 +63,8 @@ export async function runAsysNightClose(db: any, actorLabel: string, lookbackDay
       activeUsersByAlias.set(k, u);
       activeUsersByAlias.set(k.toLowerCase(), u);
     });
+    const normName = String(u.nombre_apellido || '').trim().toLowerCase();
+    if (normName) activeUsersByName.set(normName, u);
 
     const roleCombined = `${u.rol || ''} ${u.sub_rol || ''}`.toLowerCase();
     if (
@@ -72,10 +85,14 @@ export async function runAsysNightClose(db: any, actorLabel: string, lookbackDay
     const rawTs = r.timestamp || r.created_at;
     if (!rawTs) continue;
     const ymd = getVetYmd(rawTs);
-    if (!ymd || ymd >= todayVet) continue;
+    if (!ymd || (!includeToday && ymd >= todayVet) || (includeToday && ymd > todayVet)) continue;
 
     const rawId = String(r.id_usuario || '').trim();
-    const matched = activeUsersByAlias.get(rawId) || activeUsersByAlias.get(rawId.toLowerCase());
+    const rawName = String(r.nombre_completo || '').trim().toLowerCase();
+    const matched =
+      activeUsersByAlias.get(rawId) ||
+      activeUsersByAlias.get(rawId.toLowerCase()) ||
+      (rawName ? activeUsersByName.get(rawName) : null);
     if (!matched) continue;
 
     const canonicalUid = String(matched.user_id);
@@ -103,6 +120,8 @@ export async function runAsysNightClose(db: any, actorLabel: string, lookbackDay
     const turno = user.turno || 'Diurno';
     const institucion = user.institucion || 'Sede Central';
 
+    const closeTimestamp = ymd === todayVet ? new Date().toISOString() : `${ymd}T23:59:00-04:00`;
+
     inserts.push({
       id_usuario: String(user.user_id),
       nombre_completo: name,
@@ -112,7 +131,7 @@ export async function runAsysNightClose(db: any, actorLabel: string, lookbackDay
       estado: 'Sin Salida - Pendiente de Regularización',
       notas: `Cierre automático nocturno (${actorLabel}): el operador registró entrada el ${ymd} pero no marcó salida. Sin hora falsa de salida; pendiente de regularización por Coordinación.`,
       distancia: 0,
-      timestamp: `${ymd}T23:59:00-04:00`,
+      timestamp: closeTimestamp,
     });
 
     closedList.push({
@@ -156,7 +175,8 @@ export async function runAsysNightClose(db: any, actorLabel: string, lookbackDay
 
   return {
     todayVet,
-    scannedRange: { from: startYmd, to: addDaysYmd(todayVet, -1) },
+    includeToday,
+    scannedRange: { from: startYmd, to: includeToday ? todayVet : addDaysYmd(todayVet, -1) },
     closedCount: closedList.length,
     notifiedCoordinators: inserts.length > 0 ? coordinators.length : 0,
     closedSessions: closedList,

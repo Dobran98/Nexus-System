@@ -446,14 +446,14 @@ export function AsysWeeklyScheduleButton() {
   };
 
   const handleRunNightClose = async () => {
-    if (!confirm('¿Ejecutar ahora el Cierre Nocturno ASYS para sesiones abiertas de días anteriores (sin inventar hora de salida)?')) return;
+    if (!confirm('¿Ejecutar ahora el Cierre Nocturno ASYS? Cerrará TODAS las sesiones abiertas de hoy y días anteriores sin marcar salida (sin inventar hora falsa) y alertará a Coordinación.')) return;
     setRunningNightClose(true);
     setFeedback(null);
     try {
       const res = await fetch('/api/asys/cron/night-close', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lookbackDays: 14 }),
+        body: JSON.stringify({ lookbackDays: 14, includeToday: true }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || 'Error ejecutando cierre nocturno.');

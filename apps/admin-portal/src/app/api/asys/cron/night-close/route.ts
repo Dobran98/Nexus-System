@@ -40,15 +40,16 @@ export async function POST(req: NextRequest) {
     }
     const body = await req.json().catch(() => ({}));
     const lookbackDays = Number(body.lookbackDays) || 14;
+    const includeToday = body.includeToday !== false;
     const db = getServiceSupabase(supabase);
-    const result = await runAsysNightClose(db, authData.user.email || 'Coordinación', lookbackDays);
+    const result = await runAsysNightClose(db, authData.user.email || 'Coordinación', lookbackDays, includeToday);
     return NextResponse.json({
       success: true,
       ...result,
       message:
         result.closedCount > 0
-          ? `Se cerraron ${result.closedCount} sesiones abiertas de días anteriores sin inventar hora de salida y se alertó a ${result.notifiedCoordinators} coordinadores.`
-          : 'No se encontraron sesiones abiertas sin salida en los últimos días. Todo al día.',
+          ? `Se cerraron ${result.closedCount} sesiones abiertas sin inventar hora de salida (${includeToday ? 'incluyendo hoy' : 'días anteriores'}) y se alertó a ${result.notifiedCoordinators} coordinadores.`
+          : 'No se encontraron sesiones abiertas sin salida pendientes de cierre. Todo al día.',
     });
   } catch (err: any) {
     console.error('POST /api/asys/cron/night-close error:', err);
