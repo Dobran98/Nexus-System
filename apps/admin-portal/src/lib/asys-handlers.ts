@@ -82,8 +82,8 @@ export interface AsysSessionContext {
 
 function isSuperAdminRow(u: any): boolean {
   const uEmail = String(u?.email || '').toLowerCase();
-  const uRole = String(u?.rol || '').toLowerCase();
-  const uSubRol = String(u?.sub_rol || '').toLowerCase();
+  const uRole = String(u?.rol || u?.role || '').toLowerCase();
+  const uSubRol = String(u?.sub_rol || u?.subRol || '').toLowerCase();
   const uUser = String(u?.usuario || '').toLowerCase();
   return (
     uRole.includes('superadmin') ||
@@ -93,8 +93,29 @@ function isSuperAdminRow(u: any): boolean {
     uEmail.includes('brando') ||
     uEmail.includes('bralez') ||
     uEmail.includes('dobran') ||
+    uEmail === 'admin@empresa.com' ||
     uUser.includes('brando') ||
     uUser.includes('dobran')
+  );
+}
+
+/**
+ * Devuelve true para cualquier rol de coordinación, supervisión, administración,
+ * superadmin o fundador/dev. Se usa para que los reportes Excel de asistencia
+ * incluyan EXCLUSIVAMENTE a Operadores y Analistas-Operadores.
+ */
+function isLeadershipOrAdminRow(u: any): boolean {
+  if (!u) return false;
+  if (isSuperAdminRow(u)) return true;
+  const combined = `${u.rol || u.role || ''} ${u.sub_rol || u.subRol || ''}`.toLowerCase();
+  return (
+    combined.includes('superadmin') ||
+    combined.includes('fundador') ||
+    combined.includes('dev') ||
+    combined.includes('admin') ||
+    combined.includes('coordinador') ||
+    combined.includes('coord') ||
+    combined.includes('supervisor')
   );
 }
 
@@ -230,7 +251,8 @@ async function fetchAttendanceList(db: any, userIdOrAdmin = 'admin', startDateSt
     .select('timestamp, id_usuario, nombre_completo, turno, institucion, tipo, latitud, longitud, estado, distancia, created_at')
     .order('timestamp', { ascending: false });
 
-  if (userIdOrAdmin && !['admin', 'all', 'todos'].includes(userIdOrAdmin.toLowerCase())) {
+  const isGlobalView = !userIdOrAdmin || ['admin', 'all', 'todos'].includes(userIdOrAdmin.toLowerCase());
+  if (!isGlobalView) {
     const aliases = await resolveUserIdentifiers(db, userIdOrAdmin);
     if (aliases.length > 1) {
       query = query.in('id_usuario', aliases);
@@ -244,9 +266,21 @@ async function fetchAttendanceList(db: any, userIdOrAdmin = 'admin', startDateSt
     query = query.limit(500);
   }
 
-  const { data: rows, error } = await query;
+  const [{ data: rows, error }, allUsers] = await Promise.all([
+    query,
+    isGlobalView ? fetchUsersList(db, true) : Promise.resolve([]),
+  ]);
   if (error || !rows) return [];
-  return rows.map(mapAttendanceRow);
+  const lookup = isGlobalView ? buildUserAliasLookup(allUsers) : null;
+  return rows.map((r: any) => {
+    const mapped = mapAttendanceRow(r);
+    if (!lookup) return mapped;
+    const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
+    return {
+      ...mapped,
+      isOperatorOnly: !(matched && isLeadershipOrAdminRow(matched)),
+    };
+  });
 }
 
 async function computeAdminStats(db: any, users: any[], startDate?: string, endDate?: string) {
@@ -385,6 +419,8 @@ async function computeHoursReport(db: any, startDate?: string, endDate?: string,
   const userMap: Record<string, any> = {};
   rows.forEach((r: any) => {
     const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
+    // Reportes de horas y asistencia: excluir coordinadores, supervisores, admins, superadmins y fundadores
+    if (matched && isLeadershipOrAdminRow(matched)) return;
     const uid = matched?.userId || r.id_usuario || 'unknown';
     if (!userMap[uid]) {
       userMap[uid] = {
@@ -451,10 +487,11 @@ async function computeCompleteAttendanceReport(
     db.from('suplencias').select('*'),
   ]);
 
+  // Reportes Excel de asistencia: EXCLUSIVAMENTE Operadores / Analistas-Operadores
   const activeUsers = users.filter(
     (u: any) =>
       String(u.estado || 'Activo').toLowerCase() === 'activo' &&
-      !String(u.role || '').toLowerCase().includes('superadmin')
+      !isLeadershipOrAdminRow(u)
   );
   const usersById = new Map<string, any>();
   activeUsers.forEach((u: any) => usersById.set(String(u.userId), u));
@@ -518,6 +555,8 @@ async function computeCompleteAttendanceReport(
     const ymd = getVenezuelaDateYmd(rawTs);
     if (!ymd || ymd < start || ymd > end) return;
     const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
+    // Excluir cualquier marcación perteneciente a coordinadores, supervisores, admins, superadmins o fundadores
+    if (matched && isLeadershipOrAdminRow(matched)) return;
     const canonicalId = matched?.userId || String(r.id_usuario || r.nombre_completo || 'unknown').trim();
 
     if (!usersById.has(canonicalId)) {
@@ -729,10 +768,11 @@ async function computeComprehensiveReport(
     db.from('guardias').select('*').gte('fecha', start).lte('fecha', end).order('fecha', { ascending: true }),
   ]);
 
+  // Reporte Consolidado Excel: EXCLUSIVAMENTE Operadores / Analistas-Operadores
   const activeUsers = users.filter(
     (u: any) =>
       String(u.estado || 'Activo').toLowerCase() === 'activo' &&
-      !String(u.role || '').toLowerCase().includes('superadmin')
+      !isLeadershipOrAdminRow(u)
   );
   const lookup = buildUserAliasLookup(users);
   const allDates = enumerateYmdRange(start, end);
@@ -741,11 +781,13 @@ async function computeComprehensiveReport(
     return dow >= 1 && dow <= 5;
   }).length;
 
-  // Amonestaciones en el rango
+  // Amonestaciones en el rango (solo operadores-analistas)
   const amonDetalle = (warnRes.data || [])
     .filter((w: any) => {
       const d = formatDateYmd(w.created_at);
-      return d >= start && d <= end;
+      if (d < start || d > end) return false;
+      const matched = lookup.resolve(w.usuario_target_id, w.usuario_target_nombre);
+      return !(matched && isLeadershipOrAdminRow(matched));
     })
     .map((w: any) => ({
       nombre: w.usuario_target_nombre || w.usuario_target_id || 'N/A',
@@ -809,13 +851,15 @@ async function computeComprehensiveReport(
   const totalDiasAusentes = inasDetalle.reduce((acc, it) => acc + it.diasAusente, 0);
   const operadoresConAusencias = inasDetalle.filter((it) => it.diasAusente > 0).length;
 
-  // Permisos aprobados en rango
+  // Permisos aprobados en rango (solo operadores-analistas)
   const permMensualMap: Record<string, { nombre: string; mes: string; total: number; tipos: string[] }> = {};
   let totalPermisos = 0;
   (permRes.data || []).forEach((p: any) => {
     if (!String(p.estado || '').toLowerCase().startsWith('aprobad')) return;
     const d = formatDateYmd(p.fecha_inicio);
     if (!d || d < start || d > end) return;
+    const matched = lookup.resolve(p.user_id, p.nombre_usuario);
+    if (matched && isLeadershipOrAdminRow(matched)) return;
     totalPermisos++;
     const nombre = p.nombre_usuario || p.user_id || 'Usuario';
     const mes = d.slice(0, 7);
@@ -851,9 +895,10 @@ async function computeComprehensiveReport(
   rawAtt.forEach((r: any) => {
     const rawTs = r.timestamp || r.created_at;
     if (!rawTs) return;
+    const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
+    if (matched && isLeadershipOrAdminRow(matched)) return;
     const ymd = getVenezuelaDateYmd(rawTs);
     const hora = formatVenezuelaTime(rawTs);
-    const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
     const nombre = matched?.name || r.nombre_completo || r.id_usuario || 'Usuario';
     const est = String(r.estado || '');
     if (est.toLowerCase().includes('manual')) {

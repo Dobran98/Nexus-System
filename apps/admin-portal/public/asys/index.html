@@ -3011,24 +3011,34 @@ document.addEventListener("DOMContentLoaded", function() {
                 { 
                     extend: 'excelHtml5', 
                     text: '<i class="fas fa-file-excel"></i> Descargar Excel', 
-                    title: 'Listado de Personal - ' + new Date().toLocaleDateString(), 
+                    title: 'Listado de Personal - ' + new Date().toLocaleDateString('es-VE', { timeZone: 'America/Caracas' }), 
                     className: 'btn btn-success', 
                     exportOptions: { 
                         columns:[1, 2, 3, 4, 5, 8, 9, 7],
                         rows: function(idx, data, node) {
-                            return (data.estado || 'Activo') !== 'Inactivo';
+                            if ((data.estado || 'Activo') === 'Inactivo') return false;
+                            var roleCombo = ((data.role || '') + ' ' + (data.subRol || '')).toLowerCase();
+                            var idCombo = ((data.email || '') + ' ' + (data.usuario || '') + ' ' + (data.name || '')).toLowerCase();
+                            if (roleCombo.indexOf('superadmin') !== -1 || roleCombo.indexOf('fundador') !== -1) return false;
+                            if (idCombo.indexOf('brando') !== -1 || idCombo.indexOf('bralez') !== -1 || idCombo.indexOf('dobran') !== -1 || idCombo.indexOf('admin@empresa.com') !== -1) return false;
+                            return true;
                         }
                     } 
                 },
                 { 
                     extend: 'print', 
                     text: '<i class="fas fa-print"></i> Imprimir', 
-                    title: 'Listado de Personal - ' + new Date().toLocaleDateString(), 
+                    title: 'Listado de Personal - ' + new Date().toLocaleDateString('es-VE', { timeZone: 'America/Caracas' }), 
                     className: 'btn btn-info', 
                     exportOptions: { 
                         columns:[1, 2, 3, 4, 5, 8, 9, 7],
                         rows: function(idx, data, node) {
-                            return (data.estado || 'Activo') !== 'Inactivo';
+                            if ((data.estado || 'Activo') === 'Inactivo') return false;
+                            var roleCombo = ((data.role || '') + ' ' + (data.subRol || '')).toLowerCase();
+                            var idCombo = ((data.email || '') + ' ' + (data.usuario || '') + ' ' + (data.name || '')).toLowerCase();
+                            if (roleCombo.indexOf('superadmin') !== -1 || roleCombo.indexOf('fundador') !== -1) return false;
+                            if (idCombo.indexOf('brando') !== -1 || idCombo.indexOf('bralez') !== -1 || idCombo.indexOf('dobran') !== -1 || idCombo.indexOf('admin@empresa.com') !== -1) return false;
+                            return true;
                         }
                     } 
                 }
@@ -3595,9 +3605,9 @@ document.addEventListener("DOMContentLoaded", function() {
             language: { url: "//cdn.datatables.net/plug-ins/1.13.6/i18n/es-ES.json" }, 
             dom: "<'row'<'col-sm-12'B>><'row'<'col-sm-12 col-md-6'l><'col-sm-12 col-md-6'f>><'row'<'col-sm-12'tr>><'row'<'col-sm-12 col-md-5'i><'col-sm-12 col-md-7'p>>", 
             buttons:[
-                { extend: "excelHtml5", text: '<i class="fas fa-file-excel"></i> Excel', className: "btn btn-success" }, 
-                { extend: "pdfHtml5", text: '<i class="fas fa-file-pdf"></i> PDF', orientation: "landscape", className: "btn btn-danger" }, 
-                { extend: "print", text: '<i class="fas fa-print"></i> Imprimir', className: "btn btn-info" }
+                { extend: "excelHtml5", text: '<i class="fas fa-file-excel"></i> Excel', className: "btn btn-success", exportOptions: { rows: function(idx, data) { return data.isOperatorOnly !== false; } } }, 
+                { extend: "pdfHtml5", text: '<i class="fas fa-file-pdf"></i> PDF', orientation: "landscape", className: "btn btn-danger", exportOptions: { rows: function(idx, data) { return data.isOperatorOnly !== false; } } }, 
+                { extend: "print", text: '<i class="fas fa-print"></i> Imprimir', className: "btn btn-info", exportOptions: { rows: function(idx, data) { return data.isOperatorOnly !== false; } } }
             ] 
         }); 
         populateAdminAttendanceTable(); 
