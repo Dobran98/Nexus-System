@@ -159,10 +159,26 @@ export async function handleOrianaAction(
         ANALISTA: [],
         OPERADOR: []
       };
+      let superRules = {
+        analistasTodos: true,
+        todosModos: false
+      };
 
       (data || []).forEach((r: any) => {
         const perfil = String(r.perfil || '').toUpperCase().trim();
         const modosStr = String(r.modos_permitidos || '').trim();
+        if (perfil === '__SUPER_RULES__') {
+          try {
+            const parsed = JSON.parse(modosStr);
+            if (parsed && typeof parsed === 'object') {
+              superRules = {
+                analistasTodos: parsed.analistasTodos !== false,
+                todosModos: parsed.todosModos === true
+              };
+            }
+          } catch {}
+          return;
+        }
         if (perfil) {
           rules[perfil] = (modosStr === '*') ? ['*'] : modosStr.split(',').map((m: string) => m.trim()).filter(Boolean);
         }
@@ -170,10 +186,7 @@ export async function handleOrianaAction(
 
       return {
         rules,
-        superRules: {
-          analistasTodos: true,
-          todosModos: false
-        }
+        superRules
       };
     }
 
@@ -731,7 +744,9 @@ export async function handleOrianaAction(
       const modo = args[0] || body?.modo;
       const payload = args[1] !== undefined ? args[1] : body?.payload;
 
-      if (!modo) return { success: false, message: 'Modo requerido' };
+      if (!modo || String(modo).trim().toLowerCase().includes('seleccione un modo')) {
+        return { success: false, message: 'Debe seleccionar o escribir un modo válido.' };
+      }
 
       let campanasStr = '';
       if (typeof payload === 'string') {
@@ -756,7 +771,9 @@ export async function handleOrianaAction(
       const modo = args[0] || body?.modo;
       const lista = args[1] || body?.lista || [];
 
-      if (!modo) return { success: false, message: 'Modo requerido' };
+      if (!modo || String(modo).trim().toLowerCase().includes('seleccione un modo')) {
+        return { success: false, message: 'Debe seleccionar o escribir un modo válido.' };
+      }
       const mBusca = String(modo).trim();
 
       await db.from('config_variables').delete().eq('modo', mBusca);
@@ -806,6 +823,7 @@ export async function handleOrianaAction(
     // ── 18. GUARDAR REGLAS DE ACCESO ─────────────────────────────────────────
     case 'guardarReglasAcceso': {
       const rulesData = args[0] || body?.rules || {};
+      const superRulesData = args[1] || body?.superRules || null;
       const rows = Object.keys(rulesData).map(perfil => {
         const list = rulesData[perfil];
         const val = (Array.isArray(list) && list.length === 1 && list[0] === '*') ? '*' : (Array.isArray(list) ? list.join(',') : String(list));
@@ -815,11 +833,22 @@ export async function handleOrianaAction(
         };
       });
 
-      for (const row of rows) {
-        await db.from('reglas_acceso').upsert(row, { onConflict: 'perfil' });
+      if (superRulesData && typeof superRulesData === 'object') {
+        rows.push({
+          perfil: '__SUPER_RULES__',
+          modos_permitidos: JSON.stringify({
+            analistasTodos: superRulesData.analistasTodos !== false,
+            todosModos: superRulesData.todosModos === true
+          })
+        });
       }
 
-      return { success: true, message: 'Reglas de acceso guardadas correctamente.' };
+      for (const row of rows) {
+        const { error } = await db.from('reglas_acceso').upsert(row, { onConflict: 'perfil' });
+        if (error) throw error;
+      }
+
+      return { success: true, message: 'Reglas y super reglas de acceso guardadas correctamente.' };
     }
 
     // ── 19. GUARDAR EMOJIS ───────────────────────────────────────────────────
@@ -869,11 +898,20 @@ export async function handleOrianaAction(
       await db.from('config_destinatarios').delete().neq('id', 0);
 
       if (Array.isArray(lista) && lista.length > 0) {
-        const rows = lista.map((d: any) => ({
-          chat_id: String(d.chatId || '').trim(),
-          frecuencia: String(d.frecuencia || 'DIARIO').trim().toUpperCase() === 'SEMANAL' ? 'SEMANAL' : 'DIARIO',
-          activo: d.activo !== false
-        })).filter((r: any) => r.chat_id);
+        const seen = new Set<string>();
+        const rows = lista
+          .map((d: any) => ({
+            chat_id: String(d.chatId || '').trim(),
+            frecuencia: String(d.frecuencia || 'DIARIO').trim().toUpperCase() === 'SEMANAL' ? 'SEMANAL' : 'DIARIO',
+            activo: d.activo !== false
+          }))
+          .filter((r: any) => {
+            if (!r.chat_id) return false;
+            const k = `${r.chat_id}__${r.frecuencia}`;
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+          });
 
         if (rows.length > 0) {
           const { error } = await db.from('config_destinatarios').insert(rows);

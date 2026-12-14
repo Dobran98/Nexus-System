@@ -535,7 +535,7 @@ window.confirmarIngresoOriana = function() {
       // Modo select en config
       const s = document.getElementById('cfg-modo-select');
       if (s) {
-        s.innerHTML = '<option disabled selected>Seleccione un modo...</option>';
+        s.innerHTML = '<option value="" disabled selected>Seleccione un modo...</option>';
         Object.keys(gConfig).forEach(k => s.add(new Option(k, k)));
         s.add(new Option('Nuevo...', 'NUEVO'));
       }
@@ -598,18 +598,45 @@ window.confirmarIngresoOriana = function() {
     }
   }
 
-  // Renderiza los inputs para editar nombres de Áreas
+  // Sub-pestañas de Configuración (2 Columnas / Modos / Telegram / Accesos)
+  function switchCfgGroup(group) {
+    document.querySelectorAll('#cfg-subtabs .config-subtab-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-group') === group);
+    });
+    document.querySelectorAll('#cfg-cards-grid [data-cfg-group]').forEach(card => {
+      const cardGroup = card.getAttribute('data-cfg-group');
+      card.style.display = (group === 'all' || cardGroup === group) ? '' : 'none';
+    });
+  }
+
+  // Renderiza los inputs para editar, añadir y eliminar Áreas
+  function addAreaRow() {
+    const nextId = String(gAreas.length + 1);
+    gAreas.push({ id: nextId, nombre: '' });
+    renderAreasConfig();
+  }
+
+  function rmAreaRow(idx) {
+    gAreas.splice(idx, 1);
+    renderAreasConfig();
+  }
+
   function renderAreasConfig() {
     const container = document.getElementById('areas-list-container');
     if (!container) return;
-    container.innerHTML = '';
-    gAreas.forEach((area, index) => {
-      container.innerHTML += `
-        <div class="area-config-row">
-          <span style="font-weight:bold;color:var(--primary);font-size:13px;width:70px;">Área ${index + 1}:</span>
-          <input type="text" class="input-mini area-input-val" data-id="${area.id}" value="${area.nombre}" style="flex:1;text-transform:uppercase;">
-        </div>`;
-    });
+    if (!gAreas.length) {
+      container.innerHTML = '<span class="muted" style="font-size:12px;">Sin áreas configuradas.</span>';
+      return;
+    }
+    container.innerHTML = gAreas.map((area, index) => `
+        <div class="area-config-row" style="display:flex;align-items:center;gap:8px;">
+          <span style="font-weight:bold;color:var(--primary);font-size:12px;width:58px;">Área ${index + 1}:</span>
+          <input type="text" class="input-mini area-input-val" data-id="${escHtml(area.id || String(index + 1))}" value="${escHtml(area.nombre)}"
+            placeholder="Nombre de la sala / área..."
+            oninput="gAreas[${index}].nombre=this.value.toUpperCase();"
+            style="flex:1;text-transform:uppercase;">
+          <button type="button" onclick="rmAreaRow(${index})" class="btn-mini" style="color:var(--danger);" title="Eliminar área">✕</button>
+        </div>`).join('');
   }
 
   // Renderiza las checkboxes de modos para cada Perfil
@@ -1455,7 +1482,12 @@ window.confirmarIngresoOriana = function() {
   async function saveConfig() {
     const sel = document.getElementById('cfg-modo-select').value;
     const m   = sel === 'NUEVO' ? document.getElementById('cfg-modo-input').value.trim().toUpperCase() : sel;
-    if (!m) return toast.error('Especifique un modo.');
+    const msg = document.getElementById('cfg-msg');
+    if (!m || m.toLowerCase().includes('seleccione un modo')) {
+      toast.error('Seleccione un modo existente o elija "Nuevo..." para crear uno.');
+      if (msg) { msg.style.color = '#fca5a5'; msg.innerText = 'Debe seleccionar o escribir un modo válido.'; }
+      return;
+    }
 
     const vars = tVars
       .map(v => ({ variable: (v.variable || '').trim(), etiqueta: (v.etiqueta || '').trim(), tipo: v.tipo === 'TEXTO' ? 'TEXTO' : 'NUMERO', obligatorio: v.obligatorio === true, padre: (v.padre || '').trim() }))
@@ -1464,14 +1496,17 @@ window.confirmarIngresoOriana = function() {
     try {
       const r  = await api.guardarNuevaConfiguracion(m, tCamps.join(', '));
       const rv = await api.guardarVariablesModo(m, vars);
-      toast.success(rv.success ? rv.message : r.message);
-      loadCfg();
+      const okMsg = (rv && rv.success) ? rv.message : (r && r.message) || 'Configuración guardada.';
+      toast.success(okMsg);
+      if (msg) { msg.style.color = '#6ee7b7'; msg.innerText = okMsg; }
+      await loadCfg();
     } catch (e) {
       toast.error('Error guardando configuración.');
+      if (msg) { msg.style.color = '#fca5a5'; msg.innerText = 'Error al guardar configuración.'; }
     }
   }
 
-  // ─── INDICADORES MACRO (DRIVE) ──────────────────────────────────────────────
+  // ─── INDICADORES MACRO (SUPABASE) ───────────────────────────────────────────
   function addIndRow() { tInd.push({ indicador: '', modo: '' }); renderInd(); }
   function rmInd(i) { tInd.splice(i, 1); renderInd(); }
 
@@ -1479,7 +1514,7 @@ window.confirmarIngresoOriana = function() {
     const c = document.getElementById('ind-list-container');
     if (!c) return;
     if (tInd.length === 0) {
-      c.innerHTML = '<span style="color:var(--on-surface-variant);font-size:12px;">Sin indicadores. Cada indicador agrupa un modo y se guarda en Drive como MODO/INDICADOR.</span>';
+      c.innerHTML = '<span style="color:var(--on-surface-variant);font-size:12px;">Sin indicadores. Cada indicador agrupa un modo en los reportes y pestañas del Excel.</span>';
       return;
     }
     const modos = Object.keys(gConfig);
@@ -1561,7 +1596,7 @@ window.confirmarIngresoOriana = function() {
         </select>
         <input type="text" class="free-text" placeholder="Nombre exacto (modo/campaña en MAYÚSCULAS)" value="${escHtml(e.nombre)}"
           style="flex:1;min-width:160px;" oninput="tEmojis[${i}].nombre=this.value;">
-        <input type="text" placeholder="Emoji" value="${escHtml(e.emoji)}"
+        <input type="text" class="free-text" placeholder="Emoji" value="${escHtml(e.emoji)}"
           style="width:70px;text-align:center;" oninput="tEmojis[${i}].emoji=this.value;">
         <button type="button" onclick="rmEmoji(${i})" class="btn-mini" style="color:var(--danger);" title="Eliminar">✕</button>
       </div>`).join('');
@@ -1596,7 +1631,7 @@ window.confirmarIngresoOriana = function() {
     }
     c.innerHTML = tDest.map((d, i) => `
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <input type="text" placeholder="Chat ID de Telegram (ej: -1001234567890)" value="${escHtml(d.chatId)}"
+        <input type="text" class="free-text" placeholder="Chat ID de Telegram (ej: -1001234567890)" value="${escHtml(d.chatId)}"
           style="flex:1;min-width:180px;" oninput="tDest[${i}].chatId=this.value;">
         <select style="width:120px;" onchange="tDest[${i}].frecuencia=this.value;">
           <option value="DIARIO" ${d.frecuencia === 'DIARIO' ? 'selected' : ''}>Diario</option>

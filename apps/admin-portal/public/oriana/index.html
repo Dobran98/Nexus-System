@@ -736,291 +736,357 @@
           </div>
 
           <!-- ════════════════════════════════════════════════════════════
-               TAB: CONFIGURACIÓN
+               TAB: CONFIGURACIÓN (LAYOUT 2 COLUMNAS + SUB-PESTAÑAS)
           ════════════════════════════════════════════════════════════ -->
           <div id="tab-config" class="section-tab">
-            <div class="tab-header">
+            <div class="tab-header" style="margin-bottom:16px;">
               <div>
-                <h2>Configuración de Modos</h2>
-                <p class="muted">Gestione los modos de trabajo y sus campañas.</p>
+                <h2>Configuración de Oriana</h2>
+                <p class="muted">Administre modos, variables, metas, mensajes de Telegram, indicadores, áreas y accesos.</p>
               </div>
+              <button type="button" class="btn-glass" onclick="loadCfg()">
+                <span class="material-symbols-outlined">refresh</span>
+                Recargar Todo
+              </button>
             </div>
 
-            <div class="glass-card glass-card-padded" style="max-width:620px;margin:0 auto;">
-              <div class="form-group">
-                <label>Seleccionar Modo a Editar</label>
-                <select id="cfg-modo-select" onchange="handleCfgModoChange()">
-                  <option disabled selected>Seleccione un modo...</option>
-                </select>
-                <input type="text" id="cfg-modo-input" class="hidden"
-                  placeholder="Escriba nombre del nuevo modo..."
-                  style="margin-top:10px;text-transform:uppercase;"
-                  oninput="this.value=this.value.toUpperCase()">
+            <!-- Sub-pestañas rápidas de filtrado -->
+            <div class="config-subtabs" id="cfg-subtabs">
+              <button type="button" class="config-subtab-btn active" data-group="all" onclick="switchCfgGroup('all')">
+                <span class="material-symbols-outlined" style="font-size:17px;">grid_view</span>
+                Vista Completa (2 Columnas)
+              </button>
+              <button type="button" class="config-subtab-btn" data-group="modos" onclick="switchCfgGroup('modos')">
+                <span class="material-symbols-outlined" style="font-size:17px;">tune</span>
+                Modos, Variables y Metas
+              </button>
+              <button type="button" class="config-subtab-btn" data-group="telegram" onclick="switchCfgGroup('telegram')">
+                <span class="material-symbols-outlined" style="font-size:17px;">send</span>
+                Telegram y Emojis
+              </button>
+              <button type="button" class="config-subtab-btn" data-group="accesos" onclick="switchCfgGroup('accesos')">
+                <span class="material-symbols-outlined" style="font-size:17px;">security</span>
+                Áreas y Accesos
+              </button>
+            </div>
+
+            <div class="config-grid" id="cfg-cards-grid">
+
+              <!-- 1. MODOS, CAMPAÑAS Y VARIABLES -->
+              <div class="glass-card glass-card-padded config-card" data-cfg-group="modos">
+                <div class="config-card-head">
+                  <h3>
+                    <span class="material-symbols-outlined" style="color:var(--primary);">category</span>
+                    Modos, Campañas y Variables
+                  </h3>
+                  <span class="badge badge-manana">Principal</span>
+                </div>
+
+                <div class="form-group" style="margin:0;">
+                  <label>Seleccionar Modo a Editar</label>
+                  <select id="cfg-modo-select" onchange="handleCfgModoChange()">
+                    <option value="" disabled selected>Seleccione un modo...</option>
+                  </select>
+                  <input type="text" id="cfg-modo-input" class="hidden"
+                    placeholder="Escriba nombre del nuevo modo..."
+                    style="margin-top:8px;text-transform:uppercase;"
+                    oninput="this.value=this.value.toUpperCase()">
+                </div>
+
+                <div style="background:rgba(255,255,255,0.03);padding:12px;border-radius:var(--r-lg);border:1px solid rgba(255,255,255,0.08);">
+                  <label style="margin-bottom:8px;display:block;font-size:12px;">Campañas / Actividades Registradas:</label>
+                  <div style="display:flex;gap:8px;margin-bottom:10px;">
+                    <input type="text" id="cfg-new-camp" placeholder="Nueva campaña..."
+                      style="text-transform:uppercase;padding:8px 10px;font-size:12.5px;"
+                      oninput="this.value=this.value.toUpperCase()"
+                      onkeydown="if(event.key==='Enter'){event.preventDefault();addCampaignToList();}">
+                    <button type="button" class="btn btn-primary" onclick="addCampaignToList()" style="white-space:nowrap;padding:8px 14px;">
+                      <span class="material-symbols-outlined" style="font-size:18px;">add</span>
+                    </button>
+                  </div>
+                  <div class="config-scroll-box" style="max-height:170px;">
+                    <ul class="campaign-list" id="cfg-camp-list" style="margin:0;">
+                      <li style="color:var(--on-surface-variant);font-size:12.5px;">Selecciona un modo...</li>
+                    </ul>
+                  </div>
+                </div>
+
+                <!-- Variables de Evaluación por Modo -->
+                <div style="background:rgba(255,255,255,0.03);padding:12px;border-radius:var(--r-lg);border:1px solid rgba(255,255,255,0.08);">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+                    <label style="margin:0;color:var(--secondary);font-size:12px;">Variables de Evaluación:</label>
+                    <button type="button" class="btn btn-secondary btn-mini" onclick="addVarToList()">
+                      <span class="material-symbols-outlined" style="font-size:14px;">add</span> Añadir variable
+                    </button>
+                  </div>
+                  <div id="cfg-var-list" class="config-scroll-box" style="max-height:210px;display:flex;flex-direction:column;gap:8px;"></div>
+                </div>
+
+                <button type="button" class="btn btn-success" onclick="saveConfig()" style="width:100%;">
+                  <span class="material-symbols-outlined">save</span>
+                  Guardar Modo y Variables
+                </button>
+                <p id="cfg-msg" style="text-align:center;margin:0;font-weight:700;font-size:12.5px;"></p>
               </div>
 
-              <div style="background:rgba(255,255,255,0.03);padding:var(--sp-lg);border-radius:var(--r-lg);border:1px solid rgba(255,255,255,0.08);">
-                <label style="margin-bottom:var(--sp-md);display:block;">Campañas / Actividades Registradas:</label>
-                <div style="display:flex;gap:10px;margin-bottom:var(--sp-md);">
-                  <input type="text" id="cfg-new-camp" placeholder="Nueva campaña..."
-                    style="text-transform:uppercase;" oninput="this.value=this.value.toUpperCase()">
-                  <button class="btn btn-primary" onclick="addCampaignToList()" style="white-space:nowrap;padding:10px 16px;">
-                    <span class="material-symbols-outlined">add</span>
+              <!-- 2. METAS DIARIAS POR MODO -->
+              <div class="glass-card glass-card-padded config-card" data-cfg-group="modos">
+                <div class="config-card-head">
+                  <h3>
+                    <span class="material-symbols-outlined" style="color:#fbbf24;">target</span>
+                    Metas Diarias por Modo
+                  </h3>
+                  <span class="badge badge-manana">Admin / Coord</span>
+                </div>
+                <p class="muted" style="margin:0;font-size:12.5px;line-height:1.45;">
+                  Defina la meta diaria y la variable que la mide. El Dashboard de Rendimiento mostrará las barras de progreso en vivo.
+                </p>
+                <div style="display:grid;grid-template-columns:1.25fr 80px 1.1fr 90px;gap:6px;padding:0 10px;font-size:10.5px;font-weight:700;color:var(--on-surface-variant);text-transform:uppercase;">
+                  <span>Modo</span>
+                  <span>Meta/Día</span>
+                  <span>Variable</span>
+                  <span>Unidad</span>
+                </div>
+                <div id="metas-list-container" class="config-scroll-box" style="max-height:390px;display:flex;flex-direction:column;gap:8px;"></div>
+                <button type="button" class="btn btn-success" onclick="saveMetasModos()" style="width:100%;">
+                  <span class="material-symbols-outlined">save</span>
+                  Guardar Metas por Modo
+                </button>
+                <p id="metas-msg" style="text-align:center;margin:0;font-weight:700;font-size:12.5px;"></p>
+              </div>
+
+              <!-- 3. PERSONALIZADOR COMPLETO DE MENSAJES TELEGRAM (ANCHO COMPLETO, 2 COLUMNAS INTERNAS) -->
+              <div class="glass-card glass-card-padded config-card config-card-full" data-cfg-group="telegram" style="border:1px solid rgba(59,130,246,0.35);">
+                <div class="config-card-head">
+                  <h3>
+                    <span class="material-symbols-outlined" style="color:#60a5fa;">send</span>
+                    Personalización de Mensajes de Telegram por Modo
+                  </h3>
+                  <span class="badge badge-manana">Coord / Admin / Superadmin</span>
+                </div>
+                <p class="muted" style="margin:0;font-size:12.5px;line-height:1.45;">
+                  Decida qué modos emiten mensaje al chat, qué secciones se muestran u ocultan y su orden exacto. <b>Ocultar aquí nunca borra ni altera los datos en Supabase ni el Excel.</b>
+                </p>
+
+                <div class="tg-customizer-split">
+                  <!-- Izquierda: Controles -->
+                  <div style="display:flex;flex-direction:column;gap:12px;">
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:end;">
+                      <div class="form-group" style="margin:0;">
+                        <label style="font-size:12px;">Modo a Personalizar</label>
+                        <select id="tg-tpl-modo-select" onchange="handleTgTplModeChange()">
+                          <option value="__DEFAULT__">🌐 Plantilla General (Por Defecto)</option>
+                        </select>
+                      </div>
+                      <label style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:rgba(59,130,246,0.1);border:1px solid rgba(59,130,246,0.3);font-size:12.5px;font-weight:700;cursor:pointer;color:#93c5fd;">
+                        <input type="checkbox" id="tg-tpl-enviar" onchange="updateTgTplStateAndPreview()" checked>
+                        Emitir a Telegram en este modo
+                      </label>
+                    </div>
+
+                    <div id="tg-tpl-suppressed-banner" class="hidden" style="padding:12px 14px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);color:#fcd34d;font-size:12px;">
+                      🔇 <b>Emisión a Telegram ocultada para este modo:</b> los reportes seguirán guardándose en Supabase y saldrán completos en las descargas Excel.
+                    </div>
+
+                    <div id="tg-tpl-details-box" style="display:flex;flex-direction:column;gap:12px;">
+                      <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);">
+                        <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                          <input type="checkbox" id="tg-tpl-header" onchange="updateTgTplStateAndPreview()" checked>
+                          Mostrar encabezado
+                        </label>
+                        <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                          <input type="checkbox" id="tg-tpl-pie" onchange="updateTgTplStateAndPreview()" checked>
+                          Mostrar totales / pie
+                        </label>
+                      </div>
+
+                      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;">
+                        <div class="form-group" style="margin:0;">
+                          <label style="font-size:11.5px;">Título del Encabezado</label>
+                          <input type="text" id="tg-tpl-titulo" class="free-text" placeholder="REPORTE DE OPERATIVIDAD" oninput="updateTgTplStateAndPreview()" style="padding:8px 10px;font-size:12.5px;">
+                        </div>
+                        <div class="form-group" style="margin:0;">
+                          <label style="font-size:11.5px;">Texto de Pie (opcional)</label>
+                          <input type="text" id="tg-tpl-texto-pie" class="free-text" placeholder="Ej: Sala Nacional · Nexus" oninput="updateTgTplStateAndPreview()" style="padding:8px 10px;font-size:12.5px;">
+                        </div>
+                      </div>
+
+                      <div id="tg-tpl-vars-box" class="hidden" style="background:rgba(255,255,255,0.03);padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+                        <label style="font-size:11.5px;font-weight:700;color:var(--secondary);display:block;margin-bottom:6px;">
+                          Variables visibles en el mensaje de Telegram:
+                        </label>
+                        <div id="tg-tpl-vars-checks" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+                      </div>
+
+                      <div style="background:rgba(255,255,255,0.03);padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.08);">
+                        <label style="font-size:11.5px;font-weight:700;display:block;margin-bottom:8px;">
+                          Orden, visibilidad, emoji y etiqueta de cada bloque:
+                        </label>
+                        <div id="tg-tpl-blocks-list" class="config-scroll-box" style="max-height:310px;display:flex;flex-direction:column;gap:5px;"></div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Derecha: Vista Previa Fija + Botón Guardar -->
+                  <div class="tg-preview-sticky">
+                    <div class="tg-preview-bubble">
+                      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+                        <span style="font-size:11px;font-weight:800;color:#60a5fa;text-transform:uppercase;letter-spacing:0.6px;">
+                          Vista Previa en Vivo (Telegram)
+                        </span>
+                        <span style="font-size:10px;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.15);color:#6ee7b7;font-weight:700;">HTML</span>
+                      </div>
+                      <pre id="tg-tpl-preview" style="margin:0;white-space:pre-wrap;font-family:'Plus Jakarta Sans',sans-serif;font-size:12.5px;line-height:1.52;color:#e2e8f0;max-height:380px;overflow-y:auto;"></pre>
+                    </div>
+                    <button type="button" class="btn btn-primary btn-lg" onclick="saveTgTemplate()" style="width:100%;">
+                      <span class="material-symbols-outlined">save</span>
+                      Guardar Personalización de Mensaje
+                    </button>
+                    <p id="tg-tpl-msg" style="text-align:center;margin:0;font-weight:700;font-size:12.5px;"></p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 4. INDICADORES MACRO POR MODO -->
+              <div class="glass-card glass-card-padded config-card" data-cfg-group="modos">
+                <div class="config-card-head">
+                  <h3>
+                    <span class="material-symbols-outlined" style="color:#34d399;">analytics</span>
+                    Indicadores Macro por Modo
+                  </h3>
+                  <button type="button" class="btn btn-secondary btn-mini" onclick="addIndRow()">
+                    <span class="material-symbols-outlined" style="font-size:14px;">add</span> Añadir
                   </button>
                 </div>
-                <ul class="campaign-list" id="cfg-camp-list">
-                  <li style="color:var(--on-surface-variant);font-size:13px;">Selecciona un modo...</li>
-                </ul>
-              </div>
-
-              <!-- Variables de Evaluación por Modo -->
-              <div style="background:rgba(255,255,255,0.03);padding:var(--sp-lg);border-radius:var(--r-lg);border:1px solid rgba(255,255,255,0.08);margin-top:var(--sp-md);">
-                <label style="margin-bottom:var(--sp-sm);display:block;color:var(--secondary);">Variables de Evaluación (cuantitativas a reportar):</label>
-                <p class="muted" style="font-size:12px;margin-bottom:var(--sp-md);line-height:1.5;">
-                  Defina qué cantidades pedirá el bot en este modo (ej: Excels Trabajados, Datos Analizados, Fichas Realizadas).
-                  Se exportarán <b>separadas</b> y <b>totalizadas</b>. Active el interruptor <b>Obligatorio</b> para exigir
-                  esa variable al reportar (se marcará con <span style="color:var(--danger);">*</span>). Si no define variables,
-                  el modo usará los campos por defecto.
+                <p class="muted" style="margin:0;font-size:12.5px;line-height:1.45;">
+                  Cada indicador agrupa un Modo de Trabajo y genera su pestaña automática en el Excel multi-pestaña.
                 </p>
-                <div id="cfg-var-list" style="display:flex;flex-direction:column;gap:8px;"></div>
-                <button type="button" class="btn btn-secondary btn-mini" onclick="addVarToList()" style="margin-top:var(--sp-sm);">
-                  <span class="material-symbols-outlined" style="font-size:15px;">add</span> Añadir variable
+                <div id="ind-list-container" class="config-scroll-box" style="max-height:240px;display:flex;flex-direction:column;gap:8px;"></div>
+                <button type="button" class="btn btn-success" onclick="saveInd()" style="width:100%;">
+                  <span class="material-symbols-outlined">save</span>
+                  Guardar Indicadores
                 </button>
+                <p id="ind-msg" style="text-align:center;margin:0;font-weight:700;font-size:12.5px;"></p>
               </div>
 
-              <button class="btn btn-success btn-lg" onclick="saveConfig()" style="width:100%;margin-top:var(--sp-lg);">
-                <span class="material-symbols-outlined">save</span>
-                Guardar Configuración
-              </button>
-              <p id="cfg-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
-            </div>
-
-            <!-- Áreas de Trabajo Card -->
-            <div class="glass-card glass-card-padded" style="max-width:620px;margin:var(--sp-lg) auto 0;">
-              <h3>Áreas de Trabajo</h3>
-              <p class="muted" style="margin-bottom:var(--sp-md);font-size:13px;">Gestione y edite las áreas de trabajo disponibles para los operadores.</p>
-              
-              <div id="areas-list-container" style="display:flex;flex-direction:column;gap:10px;margin-bottom:var(--sp-md);">
-                <!-- Carga dinámica de inputs de áreas -->
+              <!-- 5. REPOSITORIO DE EMOJIS -->
+              <div class="glass-card glass-card-padded config-card" data-cfg-group="telegram">
+                <div class="config-card-head">
+                  <h3>
+                    <span class="material-symbols-outlined" style="color:#f472b6;">mood</span>
+                    Repositorio de Emojis
+                  </h3>
+                  <button type="button" class="btn btn-secondary btn-mini" onclick="addEmojiRow()">
+                    <span class="material-symbols-outlined" style="font-size:14px;">add</span> Añadir
+                  </button>
+                </div>
+                <p class="muted" style="margin:0;font-size:12.5px;line-height:1.45;">
+                  Asigne emojis personalizados para cada <b>variable</b>, <b>modo</b> o <b>campaña</b> en los mensajes.
+                </p>
+                <div id="emoji-list-container" class="config-scroll-box" style="max-height:240px;display:flex;flex-direction:column;gap:8px;"></div>
+                <button type="button" class="btn btn-success" onclick="saveEmojis()" style="width:100%;">
+                  <span class="material-symbols-outlined">save</span>
+                  Guardar Emojis
+                </button>
+                <p id="emoji-msg" style="text-align:center;margin:0;font-weight:700;font-size:12.5px;"></p>
               </div>
-              
-              <button class="btn btn-success btn-lg" onclick="saveAreasConfig()" style="width:100%;">
-                <span class="material-symbols-outlined">save</span>
-                Guardar Nombres de Áreas
-              </button>
-              <p id="areas-cfg-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
-            </div>
 
-            <!-- Reglas y Super Reglas de Acceso Card -->
-            <div class="glass-card glass-card-padded" style="max-width:620px;margin:var(--sp-lg) auto 0;">
-              <h3>Reglas de Acceso a Modos</h3>
-              <p class="muted" style="margin-bottom:var(--sp-md);font-size:13px;">Configure los modos de trabajo a los que puede acceder cada perfil.</p>
-              
-              <!-- Super Reglas -->
-              <div style="background:rgba(255,255,255,0.03);padding:var(--sp-md);border-radius:var(--r-lg);border:1px solid rgba(255,255,255,0.08);margin-bottom:var(--sp-md);">
-                <label style="font-weight:700;display:block;margin-bottom:10px;color:var(--primary);">Super Reglas</label>
-                <div style="display:flex;flex-direction:column;gap:8px;">
-                  <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+              <!-- 6. ÁREAS DE TRABAJO -->
+              <div class="glass-card glass-card-padded config-card" data-cfg-group="accesos">
+                <div class="config-card-head">
+                  <h3>
+                    <span class="material-symbols-outlined" style="color:#38bdf8;">workspaces</span>
+                    Áreas de Trabajo
+                  </h3>
+                  <button type="button" class="btn btn-secondary btn-mini" onclick="addAreaRow()">
+                    <span class="material-symbols-outlined" style="font-size:14px;">add</span> Añadir Área
+                  </button>
+                </div>
+                <p class="muted" style="margin:0;font-size:12.5px;">Gestione las salas y áreas operativas disponibles en Oriana.</p>
+                <div id="areas-list-container" class="config-scroll-box" style="max-height:240px;display:flex;flex-direction:column;gap:8px;"></div>
+                <button type="button" class="btn btn-success" onclick="saveAreasConfig()" style="width:100%;">
+                  <span class="material-symbols-outlined">save</span>
+                  Guardar Áreas de Trabajo
+                </button>
+                <p id="areas-cfg-msg" style="text-align:center;margin:0;font-weight:700;font-size:12.5px;"></p>
+              </div>
+
+              <!-- 7. DESTINATARIOS DE REPORTES TELEGRAM -->
+              <div class="glass-card glass-card-padded config-card" data-cfg-group="telegram">
+                <div class="config-card-head">
+                  <h3>
+                    <span class="material-symbols-outlined" style="color:#a78bfa;">notifications_active</span>
+                    Destinatarios de Reportes Telegram
+                  </h3>
+                  <button type="button" class="btn btn-secondary btn-mini" onclick="addDestRow()">
+                    <span class="material-symbols-outlined" style="font-size:14px;">add</span> Añadir
+                  </button>
+                </div>
+                <p class="muted" style="margin:0;font-size:12.5px;">
+                  Chat IDs autorizados de coordinadores y administradores para balances diarios y semanales.
+                </p>
+                <div id="dest-list-container" class="config-scroll-box" style="max-height:240px;display:flex;flex-direction:column;gap:8px;"></div>
+                <button type="button" class="btn btn-success" onclick="saveDest()" style="width:100%;">
+                  <span class="material-symbols-outlined">save</span>
+                  Guardar Destinatarios
+                </button>
+                <p id="dest-msg" style="text-align:center;margin:0;font-weight:700;font-size:12.5px;"></p>
+              </div>
+
+              <!-- 8. REGLAS Y SUPER REGLAS DE ACCESO (ANCHO COMPLETO) -->
+              <div class="glass-card glass-card-padded config-card config-card-full" data-cfg-group="accesos">
+                <div class="config-card-head">
+                  <h3>
+                    <span class="material-symbols-outlined" style="color:var(--primary);">shield_person</span>
+                    Reglas y Super Reglas de Acceso a Modos
+                  </h3>
+                  <span class="badge badge-manana">Permisos por Perfil</span>
+                </div>
+
+                <div style="display:flex;flex-wrap:wrap;gap:16px;padding:12px 14px;border-radius:var(--r-lg);background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);">
+                  <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;font-weight:600;">
                     <input type="checkbox" id="sr-analistas-todos">
                     Habilitar "Gestión de Analistas" para todos los perfiles
                   </label>
-                  <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;">
+                  <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;font-weight:600;">
                     <input type="checkbox" id="sr-todos-modos">
                     Habilitar TODOS los modos para todos los perfiles (Bypass completo)
                   </label>
                 </div>
-              </div>
 
-              <!-- Tabla de Reglas por Perfil -->
-              <div style="overflow-x:auto;margin-bottom:var(--sp-md);">
-                <table class="premium-table" id="table-rules" style="font-size:13px;">
-                  <thead>
-                    <tr>
-                      <th style="padding: 10px;">Perfil / Rol</th>
-                      <th style="padding: 10px;">Modos Permitidos</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td style="font-weight:700; padding: 10px;">ADMIN</td>
-                      <td id="rules-admin-container" style="padding: 10px; display: flex; flex-wrap: wrap; gap: 10px;">
-                        <!-- Checkboxes dinámicos de modos -->
-                      </td>
-                    </tr>
-                    <tr>
-                      <td style="font-weight:700; padding: 10px;">ANALISTA</td>
-                      <td id="rules-analista-container" style="padding: 10px; display: flex; flex-wrap: wrap; gap: 10px;">
-                        <!-- Checkboxes dinámicos de modos -->
-                      </td>
-                    </tr>
-                    <tr>
-                      <td style="font-weight:700; padding: 10px;">OPERADOR</td>
-                      <td id="rules-operador-container" style="padding: 10px; display: flex; flex-wrap: wrap; gap: 10px;">
-                        <!-- Checkboxes dinámicos de modos -->
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+                <div style="overflow-x:auto;">
+                  <table class="premium-table" id="table-rules" style="font-size:12.5px;">
+                    <thead>
+                      <tr>
+                        <th style="padding:10px;width:130px;">Perfil / Rol</th>
+                        <th style="padding:10px;">Modos Permitidos</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td style="font-weight:700;padding:10px;">ADMIN</td>
+                        <td id="rules-admin-container" style="padding:10px;display:flex;flex-wrap:wrap;gap:10px;"></td>
+                      </tr>
+                      <tr>
+                        <td style="font-weight:700;padding:10px;">ANALISTA</td>
+                        <td id="rules-analista-container" style="padding:10px;display:flex;flex-wrap:wrap;gap:10px;"></td>
+                      </tr>
+                      <tr>
+                        <td style="font-weight:700;padding:10px;">OPERADOR</td>
+                        <td id="rules-operador-container" style="padding:10px;display:flex;flex-wrap:wrap;gap:10px;"></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
 
-              <button class="btn btn-success btn-lg" onclick="saveRulesConfig()" style="width:100%;">
-                <span class="material-symbols-outlined">save</span>
-                Guardar Reglas de Acceso
-              </button>
-              <p id="rules-cfg-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
-            </div>
-
-            <!-- Indicadores Macro por Modo Card (Supabase Nativo) -->
-            <div class="glass-card glass-card-padded" style="max-width:680px;margin:var(--sp-lg) auto 0;">
-              <h3>Indicadores Macro por Modo <span class="badge badge-manana" style="margin-left:6px;">Supabase</span></h3>
-              <p class="muted" style="margin-bottom:var(--sp-md);font-size:13px;line-height:1.5;">
-                Agrupe cada <b>Modo de Trabajo</b> bajo un <b>Indicador Macro</b>. Al exportar el Excel multi-pestaña, se generará automáticamente una pestaña dedicada por indicador con sus variables de evaluación expandidas como columnas.
-              </p>
-              <div id="ind-list-container" style="display:flex;flex-direction:column;gap:8px;margin-bottom:var(--sp-md);"></div>
-              <div style="display:flex;gap:8px;">
-                <button type="button" class="btn btn-secondary btn-mini" onclick="addIndRow()">
-                  <span class="material-symbols-outlined" style="font-size:15px;">add</span> Añadir indicador
+                <button type="button" class="btn btn-success" onclick="saveRulesConfig()" style="width:100%;">
+                  <span class="material-symbols-outlined">save</span>
+                  Guardar Reglas de Acceso
                 </button>
-                <button class="btn btn-success btn-sm" onclick="saveInd()" style="flex:1;">
-                  <span class="material-symbols-outlined">save</span> Guardar Indicadores
-                </button>
-              </div>
-              <p id="ind-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
-            </div>
-
-            <!-- Metas Diarias por Modo Card (Admin / Coordinador) -->
-            <div class="glass-card glass-card-padded" style="max-width:680px;margin:var(--sp-lg) auto 0;">
-              <h3 style="display:flex;align-items:center;gap:8px;">
-                <span class="material-symbols-outlined" style="color:#fbbf24;">target</span>
-                Metas Diarias por Modo
-                <span class="badge badge-manana" style="margin-left:6px;">Admin / Coord</span>
-              </h3>
-              <p class="muted" style="margin-bottom:var(--sp-md);font-size:13px;line-height:1.5;">
-                Establezca la meta diaria esperada para cada modo de trabajo y seleccione qué variable la mide (ej. <i>Llamadas Efectivas</i>, <i>Fichas</i> o <i>RECLASIFICACIONES</i>). El Dashboard mostrará barras de progreso en vivo.
-              </p>
-              <div id="metas-list-container" style="display:flex;flex-direction:column;gap:10px;margin-bottom:var(--sp-md);"></div>
-              <button class="btn btn-success btn-lg" onclick="saveMetasModos()" style="width:100%;">
-                <span class="material-symbols-outlined">save</span>
-                Guardar Metas por Modo
-              </button>
-              <p id="metas-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
-            </div>
-
-            <!-- Personalizador Completo de Mensajes Telegram por Modo -->
-            <div class="glass-card glass-card-padded" style="max-width:740px;margin:var(--sp-lg) auto 0;border:1px solid rgba(59,130,246,0.35);">
-              <h3 style="display:flex;align-items:center;gap:8px;">
-                <span class="material-symbols-outlined" style="color:#60a5fa;">tune</span>
-                Personalización de Mensajes de Telegram por Modo
-                <span class="badge badge-manana" style="margin-left:6px;">Coord / Admin</span>
-              </h3>
-              <p class="muted" style="margin-bottom:var(--sp-md);font-size:13px;line-height:1.5;">
-                Controle con precisión <b>qué modos emiten mensaje al grupo de Telegram</b>, <b>qué campos se muestran u ocultan</b> y en <b>qué orden aparecen</b>. Desactivar u ocultar campos aquí <b>nunca afecta la base de datos ni las descargas en Excel</b>.
-              </p>
-
-              <div class="form-group">
-                <label>Modo a Personalizar</label>
-                <select id="tg-tpl-modo-select" onchange="handleTgTplModeChange()">
-                  <option value="__DEFAULT__">🌐 Plantilla General (Por Defecto)</option>
-                </select>
+                <p id="rules-cfg-msg" style="text-align:center;margin:0;font-weight:700;font-size:12.5px;"></p>
               </div>
 
-              <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:12px 14px;border-radius:12px;background:rgba(15,23,42,0.55);border:1px solid rgba(255,255,255,0.1);margin-bottom:14px;">
-                <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;cursor:pointer;color:#93c5fd;">
-                  <input type="checkbox" id="tg-tpl-enviar" onchange="updateTgTplStateAndPreview()" checked>
-                  Emitir mensaje a Telegram cuando se reporte este modo
-                </label>
-                <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-                  <input type="checkbox" id="tg-tpl-header" onchange="updateTgTplStateAndPreview()" checked>
-                  Mostrar encabezado
-                </label>
-                <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-                  <input type="checkbox" id="tg-tpl-pie" onchange="updateTgTplStateAndPreview()" checked>
-                  Mostrar totales / pie
-                </label>
-              </div>
-
-              <div id="tg-tpl-suppressed-banner" class="hidden" style="padding:12px 14px;border-radius:12px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);color:#fcd34d;font-size:12px;margin-bottom:14px;">
-                🔇 <b>Emisión a Telegram desactivada para este modo:</b> los operadores podrán cargar sus reportes normalmente, todo quedará guardado en Supabase y descargable en Excel, pero no se enviará mensaje al chat de Telegram.
-              </div>
-
-              <div id="tg-tpl-details-box">
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:14px;">
-                  <div class="form-group" style="margin:0;">
-                    <label style="font-size:12px;">Título del Encabezado (opcional)</label>
-                    <input type="text" id="tg-tpl-titulo" class="free-text" placeholder="Ej: REPORTE DE OPERATIVIDAD" oninput="updateTgTplStateAndPreview()">
-                  </div>
-                  <div class="form-group" style="margin:0;">
-                    <label style="font-size:12px;">Texto de Pie de Mensaje (opcional)</label>
-                    <input type="text" id="tg-tpl-texto-pie" class="free-text" placeholder="Ej: Sala Nacional · Nexus" oninput="updateTgTplStateAndPreview()">
-                  </div>
-                </div>
-
-                <!-- Variables específicas del modo a mostrar/ocultar -->
-                <div id="tg-tpl-vars-box" class="hidden" style="background:rgba(255,255,255,0.03);padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,0.08);margin-bottom:14px;">
-                  <label style="font-size:12px;font-weight:700;color:var(--secondary);display:block;margin-bottom:8px;">
-                    Variables de este modo visibles en Telegram (desmarque las que desee ocultar solo del mensaje):
-                  </label>
-                  <div id="tg-tpl-vars-checks" style="display:flex;flex-wrap:wrap;gap:10px;"></div>
-                </div>
-
-                <!-- Orden y visibilidad de bloques -->
-                <div style="background:rgba(255,255,255,0.03);padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,0.08);margin-bottom:14px;">
-                  <label style="font-size:12px;font-weight:700;display:block;margin-bottom:8px;">
-                    Orden, visibilidad, emoji y etiqueta de cada sección del mensaje:
-                  </label>
-                  <div id="tg-tpl-blocks-list" style="display:flex;flex-direction:column;gap:6px;"></div>
-                </div>
-
-                <!-- Vista previa en vivo -->
-                <div style="background:#0b141a;border:1px solid rgba(59,130,246,0.25);border-radius:14px;padding:14px;margin-bottom:14px;">
-                  <div style="font-size:11px;font-weight:700;color:#60a5fa;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:8px;">
-                    Vista Previa del Mensaje en Telegram
-                  </div>
-                  <pre id="tg-tpl-preview" style="margin:0;white-space:pre-wrap;font-family:'Plus Jakarta Sans',sans-serif;font-size:12.5px;line-height:1.5;color:#e2e8f0;"></pre>
-                </div>
-              </div>
-
-              <button class="btn btn-primary btn-lg" onclick="saveTgTemplate()" style="width:100%;">
-                <span class="material-symbols-outlined">save</span>
-                Guardar Personalización de Mensaje
-              </button>
-              <p id="tg-tpl-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
-            </div>
-
-            <!-- Repositorio de Emojis Card (Admin) -->
-            <div class="glass-card glass-card-padded" style="max-width:680px;margin:var(--sp-lg) auto 0;">
-              <h3>Repositorio de Emojis <span class="badge badge-manana" style="margin-left:6px;">Admin</span></h3>
-              <p class="muted" style="margin-bottom:var(--sp-md);font-size:13px;line-height:1.5;">
-                Configure el emoji que usará el bot para cada <b>variable</b>, <b>modo</b> o <b>campaña</b>.
-                El nombre debe coincidir exactamente (modos y campañas en MAYÚSCULAS).
-              </p>
-              <div id="emoji-list-container" style="display:flex;flex-direction:column;gap:8px;margin-bottom:var(--sp-md);"></div>
-              <button type="button" class="btn btn-secondary btn-mini" onclick="addEmojiRow()" style="margin-bottom:var(--sp-md);">
-                <span class="material-symbols-outlined" style="font-size:15px;">add</span> Añadir emoji
-              </button>
-              <button class="btn btn-success btn-lg" onclick="saveEmojis()" style="width:100%;">
-                <span class="material-symbols-outlined">save</span>
-                Guardar Emojis
-              </button>
-              <p id="emoji-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
-            </div>
-
-            <!-- Destinatarios de Balances Telegram Card (Admin) -->
-            <div class="glass-card glass-card-padded" style="max-width:680px;margin:var(--sp-lg) auto 0;">
-              <h3>Destinatarios de Reportes Telegram <span class="badge badge-manana" style="margin-left:6px;">Admin</span></h3>
-              <p class="muted" style="margin-bottom:var(--sp-md);font-size:13px;line-height:1.5;">
-                Registre los Chat IDs autorizados de coordinadores y administradores para el envío de balances consolidados en Supabase.
-              </p>
-              <div id="dest-list-container" style="display:flex;flex-direction:column;gap:8px;margin-bottom:var(--sp-md);"></div>
-              <button type="button" class="btn btn-secondary btn-mini" onclick="addDestRow()" style="margin-bottom:var(--sp-md);">
-                <span class="material-symbols-outlined" style="font-size:15px;">add</span> Añadir destinatario
-              </button>
-              <button class="btn btn-success btn-lg" onclick="saveDest()" style="width:100%;">
-                <span class="material-symbols-outlined">save</span>
-                Guardar Destinatarios
-              </button>
-              <p id="dest-msg" style="text-align:center;margin-top:var(--sp-md);font-weight:700;font-size:13px;"></p>
-            </div>
-
+            </div><!-- .config-grid -->
           </div>
 
         </div><!-- .main-inner -->
