@@ -2,6 +2,72 @@ import crypto from 'crypto';
 import { supabaseAsys } from './asys-db';
 import { isFounderEmail } from '@/lib/rbac';
 
+const VET_TZ = 'America/Caracas';
+
+function getVenezuelaDateYmd(dateInput?: Date | string): string {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: VET_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
+
+function formatVenezuelaTime(dateInput?: Date | string): string {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('es-VE', {
+    timeZone: VET_TZ,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  });
+}
+
+function formatVenezuelaDateTime(dateInput?: Date | string): string {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('es-VE', {
+    timeZone: VET_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  });
+}
+
+function formatVenezuelaDate(dateInput?: Date | string): string {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  if (Number.isNaN(d.getTime())) return 'N/A';
+  return d.toLocaleDateString('es-VE', { timeZone: VET_TZ });
+}
+
+function vetDayStartIso(ymd: string): string {
+  return `${ymd}T00:00:00-04:00`;
+}
+
+function vetDayEndIso(ymd: string): string {
+  return `${ymd}T23:59:59.999-04:00`;
+}
+
+function parseVenezuelaLocalToIso(dateTimeString: string): string {
+  const raw = String(dateTimeString || '').trim();
+  if (!raw) return new Date().toISOString();
+  if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw)) {
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+  }
+  const normalized = raw.replace(' ', 'T');
+  const d = new Date(`${normalized}-04:00`);
+  return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+}
+
 function hashSHA256(text: string): string {
   return crypto.createHash('sha256').update(String(text).trim()).digest('hex');
 }
@@ -65,15 +131,17 @@ function mapUsuarioToAsysUser(u: any) {
     telefono: u.telefono || 'N/A',
     direccion: u.direccion || 'N/A',
     estado: u.estado || 'Activo',
-    fechaInclusion: created ? new Date(created).toLocaleDateString('es-VE') : 'N/A',
+    fechaInclusion: created ? formatVenezuelaDate(created) : 'N/A',
     extension: u.dispositivo_vinculado_id || '',
     foto: u.foto_url || '',
   };
 }
 
 function mapAttendanceRow(r: any) {
+  const rawTs = r.timestamp || r.created_at || '';
   return {
-    timestamp: r.timestamp || r.created_at || '',
+    timestamp: rawTs ? formatVenezuelaDateTime(rawTs) : '',
+    timestampIso: rawTs,
     id_usuario: r.id_usuario || '',
     userId: r.id_usuario || '',
     name: r.nombre_completo || r.id_usuario || 'Sin nombre',
@@ -89,7 +157,10 @@ function mapAttendanceRow(r: any) {
 
 function formatDateYmd(val: any): string {
   if (!val) return '';
-  return String(val).slice(0, 10);
+  const raw = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const vetYmd = getVenezuelaDateYmd(raw);
+  return vetYmd || raw.slice(0, 10);
 }
 
 async function fetchUsersList(db: any, isSuperAdminCaller: boolean) {
@@ -120,7 +191,7 @@ async function fetchUsersList(db: any, isSuperAdminCaller: boolean) {
         telefono: p.phone_number || 'N/A',
         direccion: p.address || 'N/A',
         estado: p.is_active === false ? 'Inactivo' : 'Activo',
-        fechaInclusion: p.created_at ? new Date(p.created_at).toLocaleDateString('es-VE') : 'N/A',
+        fechaInclusion: p.created_at ? formatVenezuelaDate(p.created_at) : 'N/A',
         extension: '',
         foto: '',
       }));
@@ -168,7 +239,7 @@ async function fetchAttendanceList(db: any, userIdOrAdmin = 'admin', startDateSt
     }
   }
   if (startDateStr && endDateStr) {
-    query = query.gte('timestamp', `${startDateStr}T00:00:00Z`).lte('timestamp', `${endDateStr}T23:59:59Z`);
+    query = query.gte('timestamp', vetDayStartIso(startDateStr)).lte('timestamp', vetDayEndIso(endDateStr));
   } else {
     query = query.limit(500);
   }
@@ -179,18 +250,18 @@ async function fetchAttendanceList(db: any, userIdOrAdmin = 'admin', startDateSt
 }
 
 async function computeAdminStats(db: any, users: any[], startDate?: string, endDate?: string) {
-  const todayStr = new Date().toISOString().substring(0, 10);
+  const todayStr = getVenezuelaDateYmd();
   const totalUsers = users.filter((u) => u.estado === 'Activo' && !String(u.role).toLowerCase().includes('superadmin')).length;
 
   const { count: todayChecks } = await db
     .from('asistencias')
     .select('*', { count: 'exact', head: true })
-    .gte('timestamp', `${todayStr}T00:00:00Z`)
-    .lte('timestamp', `${todayStr}T23:59:59Z`);
+    .gte('timestamp', vetDayStartIso(todayStr))
+    .lte('timestamp', vetDayEndIso(todayStr));
 
   let checkQuery = db.from('asistencias').select('*', { count: 'exact', head: true });
   if (startDate && endDate) {
-    checkQuery = checkQuery.gte('timestamp', `${startDate}T00:00:00Z`).lte('timestamp', `${endDate}T23:59:59Z`);
+    checkQuery = checkQuery.gte('timestamp', vetDayStartIso(startDate)).lte('timestamp', vetDayEndIso(endDate));
   }
   const { count: totalChecks } = await checkQuery;
 
@@ -208,15 +279,15 @@ async function computeAdminStats(db: any, users: any[], startDate?: string, endD
 }
 
 async function computeHoursReport(db: any, startDate?: string, endDate?: string, areaFilter?: string[]) {
-  const today = new Date().toISOString().substring(0, 10);
+  const today = getVenezuelaDateYmd();
   const start = startDate || today;
   const end = endDate || today;
 
   const { data: rows } = await db
     .from('asistencias')
     .select('*')
-    .gte('timestamp', `${start}T00:00:00Z`)
-    .lte('timestamp', `${end}T23:59:59Z`)
+    .gte('timestamp', vetDayStartIso(start))
+    .lte('timestamp', vetDayEndIso(end))
     .order('timestamp', { ascending: true });
 
   if (!rows || rows.length === 0) return [];
@@ -235,7 +306,7 @@ async function computeHoursReport(db: any, startDate?: string, endDate?: string,
       };
     }
     userMap[uid].checks.push(r);
-    if (r.timestamp) userMap[uid].daysSet.add(String(r.timestamp).slice(0, 10));
+    if (r.timestamp) userMap[uid].daysSet.add(getVenezuelaDateYmd(r.timestamp));
   });
 
   const totalRangeDays = Math.max(
@@ -263,12 +334,12 @@ async function computeHoursReport(db: any, startDate?: string, endDate?: string,
 }
 
 async function computeAbsentees(db: any, users: any[]) {
-  const today = new Date().toISOString().substring(0, 10);
+  const today = getVenezuelaDateYmd();
   const { data: entries } = await db
     .from('asistencias')
     .select('id_usuario')
-    .gte('timestamp', `${today}T00:00:00Z`)
-    .lte('timestamp', `${today}T23:59:59Z`)
+    .gte('timestamp', vetDayStartIso(today))
+    .lte('timestamp', vetDayEndIso(today))
     .eq('tipo', 'Entrada');
 
   const checkedIds = new Set((entries || []).map((e: any) => String(e.id_usuario)));
@@ -290,11 +361,11 @@ async function computeAbsentees(db: any, users: any[]) {
 }
 
 async function computeOpenSessions(db: any) {
-  const today = new Date().toISOString().substring(0, 10);
+  const today = getVenezuelaDateYmd();
   const { data: rows } = await db
     .from('asistencias')
     .select('id_usuario, nombre_completo, tipo, timestamp')
-    .gte('timestamp', `${today}T00:00:00Z`)
+    .gte('timestamp', vetDayStartIso(today))
     .order('timestamp', { ascending: true });
 
   if (!rows || rows.length === 0) return [];
@@ -509,7 +580,8 @@ export async function handleAsysAction(
         substitutions: (subRes.data || []).map(mapSubstitutionRow),
         crossTurnos: (crossRes.data || []).map(mapCrossRow),
         auditLog: (auditRes.data || []).map((a: any) => ({
-          timestamp: a.fecha_hora || '',
+          timestamp: a.fecha_hora ? formatVenezuelaDateTime(a.fecha_hora) : '',
+          timestampIso: a.fecha_hora || '',
           nombreUsuario: a.usuario || '',
           subRol: a.rol || '',
           accion: a.accion || '',
@@ -825,6 +897,7 @@ export async function handleAsysAction(
       const dist = input.distance || input.distancia || 0;
       const devId = input.deviceFingerprint || input.dispositivoId || null;
 
+      const nowIso = new Date().toISOString();
       const { error: insErr } = await db.from('asistencias').insert({
         id_usuario: uid,
         nombre_completo: name,
@@ -836,7 +909,7 @@ export async function handleAsysAction(
         estado,
         distancia: dist,
         dispositivo_id: devId,
-        timestamp: new Date().toISOString(),
+        timestamp: nowIso,
       });
 
       if (insErr) {
@@ -844,14 +917,14 @@ export async function handleAsysAction(
       }
       return {
         success: true,
-        message: `Asistencia de ${tipo} registrada exitosamente a las ${new Date().toLocaleTimeString('es-ES')}`,
+        message: `Asistencia de ${tipo} registrada exitosamente a las ${formatVenezuelaTime(nowIso)}`,
       };
     }
 
     case 'adminForceClockOut': {
       const details = args[0] || body;
       const uid = String(details.userId || '').trim();
-      const ts = details.dateTimeString ? new Date(details.dateTimeString).toISOString() : new Date().toISOString();
+      const ts = details.dateTimeString ? parseVenezuelaLocalToIso(details.dateTimeString) : new Date().toISOString();
       const { data: u } = await db.from('usuarios').select('nombre_apellido, turno, institucion').or(`user_id.eq.${uid},id_user.eq.${uid},usuario.eq.${uid}`).maybeSingle();
       const { error } = await db.from('asistencias').insert({
         id_usuario: uid,
@@ -994,12 +1067,12 @@ export async function handleAsysAction(
 
     case 'getDetailedHoursReport': {
       const uid = String(args[0] || '');
-      const start = args[1] || new Date().toISOString().slice(0, 10);
-      const end = args[2] || new Date().toISOString().slice(0, 10);
+      const start = args[1] || getVenezuelaDateYmd();
+      const end = args[2] || getVenezuelaDateYmd();
       const rows = await fetchAttendanceList(db, uid || 'admin', start, end);
       const byDay: Record<string, { date: string; entries: number; exits: number; totalHours: string }> = {};
       rows.forEach((r: any) => {
-        const d = formatDateYmd(r.timestamp);
+        const d = formatDateYmd(r.timestampIso || r.timestamp);
         if (!d) return;
         if (!byDay[d]) byDay[d] = { date: d, entries: 0, exits: 0, totalHours: '0' };
         if (r.type === 'Entrada') byDay[d].entries++;
@@ -1147,7 +1220,8 @@ export async function handleAsysAction(
     case 'getAuditLog': {
       const { data } = await db.from('logs_auditoria').select('*').order('fecha_hora', { ascending: false }).limit(200);
       return (data || []).map((a: any) => ({
-        timestamp: a.fecha_hora || '',
+        timestamp: a.fecha_hora ? formatVenezuelaDateTime(a.fecha_hora) : '',
+        timestampIso: a.fecha_hora || '',
         nombreUsuario: a.usuario || '',
         subRol: a.rol || '',
         accion: a.accion || '',

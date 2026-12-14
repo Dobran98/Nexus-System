@@ -2465,6 +2465,29 @@ document.addEventListener("DOMContentLoaded", function() {
         }).refreshAdminDashboardFiltered(startStr, endStr);
     }
 
+    function formatAsysTimestamp(d, type, row) {
+        var iso = (row && row.timestampIso) ? row.timestampIso : '';
+        if (type === 'sort' || type === 'type') {
+            return iso || d || '';
+        }
+        if (iso) {
+            var dt = new Date(iso);
+            if (!isNaN(dt.getTime())) {
+                return dt.toLocaleString('es-VE', {
+                    timeZone: 'America/Caracas',
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                    hour12: true
+                });
+            }
+        }
+        return d || '';
+    }
+
     function populateOpenSessions() {
         const listContainer = $('#open-sessions-list');
         listContainer.html('<div class="list-group-item text-center"><div class="spinner-border spinner-border-sm"></div></div>');
@@ -2475,7 +2498,7 @@ document.addEventListener("DOMContentLoaded", function() {
             } else { 
                 sessions.forEach(function(session) { 
                     const entryDate = new Date(session.entryTimestamp); 
-                    const formattedDate = entryDate.toLocaleString('es-ES', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); 
+                    const formattedDate = entryDate.toLocaleString('es-VE', { timeZone: 'America/Caracas', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true }); 
                     
                     const rowHtml = '<div class="list-group-item d-flex justify-content-between align-items-center">' +
                                     '<div><h6 class="mb-0">' + session.name + '</h6><small class="text-muted">Entrada: ' + formattedDate + '</small></div>' +
@@ -2498,9 +2521,11 @@ document.addEventListener("DOMContentLoaded", function() {
         
         $('#force-user-id').val(userId); 
         $('#force-user-name').text(userName); 
-        $('#force-entry-time').text(entryDate.toLocaleString('es-ES', { dateStyle: 'full', timeStyle: 'short' })); 
-        $('#force-date').val(suggestedExitDate.toISOString().split('T')[0]); 
-        $('#force-time').val(suggestedExitDate.toTimeString().split(' ')[0].substring(0, 5)); 
+        $('#force-entry-time').text(entryDate.toLocaleString('es-VE', { timeZone: 'America/Caracas', dateStyle: 'full', timeStyle: 'short' })); 
+        const vetDatePart = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas', year: 'numeric', month: '2-digit', day: '2-digit' }).format(suggestedExitDate);
+        const vetTimePart = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Caracas', hour: '2-digit', minute: '2-digit', hour12: false }).format(suggestedExitDate);
+        $('#force-date').val(vetDatePart); 
+        $('#force-time').val(vetTimePart); 
         
         $('#forceClockOutModal').modal('show'); 
     }
@@ -3552,7 +3577,7 @@ document.addEventListener("DOMContentLoaded", function() {
             responsive: true, 
             data:[], 
             columns:[
-                { data: "timestamp", className: "dt-center" }, 
+                { data: "timestamp", className: "dt-center", render: formatAsysTimestamp }, 
                 { data: "name" }, 
                 { data: "institucion" }, 
                 { data: "turno" }, 
@@ -3953,7 +3978,7 @@ document.addEventListener("DOMContentLoaded", function() {
         userTable = $("#userAttendanceTable").DataTable({ 
             data: [], 
             columns:[
-                { data: "timestamp" }, 
+                { data: "timestamp", render: formatAsysTimestamp }, 
                 { data: "type", render: function(t) { return '<span class="badge badge-pill badge-' + (t === "Entrada" ? "success" : "danger") + '">' + t + '</span>'; } }, 
                 { data: "status", render: function(t) { return '<span class="badge badge-' + (t === "Correcto" ? "primary" : "warning") + '">' + t + '</span>'; } }, 
                 { data: "distance" }
@@ -4531,7 +4556,7 @@ document.addEventListener("DOMContentLoaded", function() {
             responsive: true,
             data: [],
             columns: [
-                { data: 'timestamp', className: 'dt-center' },
+                { data: 'timestamp', className: 'dt-center', render: formatAsysTimestamp },
                 { data: 'nombreUsuario' },
                 { data: 'subRol', className: 'dt-center' },
                 { data: 'accion', className: 'dt-center', render: function(d) {
@@ -5006,7 +5031,7 @@ document.addEventListener("DOMContentLoaded", function() {
             responsive: true,
             data: [],
             columns: [
-                { data: "timestamp", className: "dt-center" }, 
+                { data: "timestamp", className: "dt-center", render: formatAsysTimestamp }, 
                 { data: "name" }, 
                 { data: "institucion" }, 
                 { data: "turno" }, 
@@ -6661,7 +6686,7 @@ document.addEventListener("DOMContentLoaded", function() {
                 modalUserTable = $("#modalUserAttendanceTable").DataTable({
                     data: [],
                     columns: [
-                        { data: "timestamp" },
+                        { data: "timestamp", render: formatAsysTimestamp },
                         { data: "type", render: function(t) { return '<span class="badge badge-pill badge-' + (t === "Entrada" ? "success" : "danger") + '">' + t + '</span>'; } },
                         { data: "status", render: function(t) { return '<span class="badge badge-' + (t === "Correcto" ? "primary" : "warning") + '">' + t + '</span>'; } },
                         { data: "distance" }

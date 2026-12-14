@@ -455,13 +455,18 @@ export async function handleBrianaAction(action: string, args: any[] = [], body:
 
     case 'obtenerMisEstadisticasHoy': {
       const usuario = String(args[0] || body?.usuario || '').trim();
-      const todayStr = new Date().toISOString().substring(0, 10);
+      const todayStr = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Caracas',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
 
       const { data: gestiones } = await supabaseBriana
         .from('briana_gestiones')
         .select('*')
         .eq('usuario', usuario)
-        .gte('fecha', `${todayStr}T00:00:00Z`);
+        .gte('fecha', `${todayStr}T00:00:00-04:00`);
 
       const total = gestiones?.length || 0;
       const efectivas = gestiones?.filter(g => g.resultado.toLowerCase().includes('efectiv')).length || 0;

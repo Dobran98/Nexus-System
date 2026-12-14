@@ -107,8 +107,13 @@ export default async function AdminHomePage() {
   // Nombre de usuario técnico registrado en auditoría y actividades
   const currentUsername = legacyUser?.usuario || user.email?.split('@')[0] || 'operador';
 
-  // 2. Obtener Asistencia de Hoy (Asys) con estado DENTRO / FUERA
-  const todayDateStr = new Date().toISOString().split('T')[0];
+  // 2. Obtener Asistencia de Hoy (Asys) con estado DENTRO / FUERA en hora oficial de Venezuela (UTC-4)
+  const todayDateStr = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Caracas',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
   let todayAttendance: any = null;
   let attendanceState = {
     isDentro: false,
@@ -124,7 +129,7 @@ export default async function AdminHomePage() {
     const { data: attList } = await (supabase
       .from('asistencias') as any)
       .select('timestamp, tipo, estado')
-      .gte('timestamp', `${todayDateStr}T00:00:00Z`)
+      .gte('timestamp', `${todayDateStr}T00:00:00-04:00`)
       .or(`id_usuario.eq.${currentUsername},id_usuario.eq.${user.email?.split('@')[0]},nombre_completo.ilike.%${profile?.full_name || ''}%`)
       .order('timestamp', { ascending: false });
 
@@ -133,6 +138,7 @@ export default async function AdminHomePage() {
       const latest = attList[0];
       const isLatestEntrada = String(latest.tipo || '').toLowerCase() === 'entrada';
       const timeStr = new Date(latest.timestamp).toLocaleTimeString('es-VE', {
+        timeZone: 'America/Caracas',
         hour: '2-digit',
         minute: '2-digit',
         hour12: true
