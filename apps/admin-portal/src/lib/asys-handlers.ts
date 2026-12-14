@@ -68,6 +68,35 @@ function parseVenezuelaLocalToIso(dateTimeString: string): string {
   return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
 }
 
+function getVenezuelaNowMinutes(dateInput?: Date | string): number {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: VET_TZ,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+  const [h, m] = parts.split(':').map((n) => parseInt(n, 10));
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+}
+
+function parseHhMmToMinutes(raw: any, fallbackMinutes: number): number {
+  const m = String(raw || '').trim().match(/(\d{1,2}):(\d{2})/);
+  if (!m) return fallbackMinutes;
+  const hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  if (Number.isNaN(hh) || Number.isNaN(mm)) return fallbackMinutes;
+  return hh * 60 + mm;
+}
+
+function formatMinutes12h(totalMinutes: number): string {
+  const h24 = Math.floor(totalMinutes / 60) % 24;
+  const mm = totalMinutes % 60;
+  const suffix = h24 >= 12 ? 'p. m.' : 'a. m.';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${suffix}`;
+}
+
 function hashSHA256(text: string): string {
   return crypto.createHash('sha256').update(String(text).trim()).digest('hex');
 }
@@ -170,6 +199,7 @@ function mapAttendanceRow(r: any) {
     turno: r.turno || 'Mañana',
     type: r.tipo || 'Entrada',
     status: r.estado || 'Correcto',
+    notas: r.notas || '',
     distance: r.distancia ?? 0,
     latitud: r.latitud ?? null,
     longitud: r.longitud ?? null,
@@ -248,7 +278,7 @@ async function resolveUserIdentifiers(db: any, rawUid: string): Promise<string[]
 async function fetchAttendanceList(db: any, userIdOrAdmin = 'admin', startDateStr?: string, endDateStr?: string) {
   let query = db
     .from('asistencias')
-    .select('timestamp, id_usuario, nombre_completo, turno, institucion, tipo, latitud, longitud, estado, distancia, created_at')
+    .select('timestamp, id_usuario, nombre_completo, turno, institucion, tipo, latitud, longitud, estado, notas, distancia, created_at')
     .order('timestamp', { ascending: false });
 
   const isGlobalView = !userIdOrAdmin || ['admin', 'all', 'todos'].includes(userIdOrAdmin.toLowerCase());
@@ -1589,16 +1619,81 @@ export async function handleAsysAction(
       const input = args[0] || body;
       const uid = String(input.userId || input.user_id || '').trim();
       const name = String(input.name || input.nombre || input.nombreCompleto || '').trim();
-      const turno = String(input.turno || 'Mañana').trim();
-      const institucion = String(input.institucion || 'Sede Central').trim();
       const tipo = String(input.type || input.tipo || 'Entrada').trim();
-      const lat = input.latitude || input.latitud || null;
-      const lng = input.longitude || input.longitud || null;
-      const estado = String(input.estado || (action === 'adminRecordAttendance' || input.isManual ? 'Registro Manual' : 'Correcto')).trim();
+      const lat = input.latitude || input.latitud || input.lat || null;
+      const lng = input.longitude || input.longitud || input.lon || input.lng || null;
+      const isManualAction = action === 'adminRecordAttendance' || Boolean(input.isManual);
+      let estado = String(input.estado || (isManualAction ? 'Registro Manual' : 'Correcto')).trim();
       const dist = input.distance || input.distancia || 0;
       const devId = input.deviceFingerprint || input.dispositivoId || null;
+      const earlyExitReason = String(
+        input.earlyExitReason || input.motivoSalidaAnticipada || input.notas || ''
+      ).trim();
+
+      // Resolver turno e institución reales desde public.usuarios
+      let resolvedTurno = String(input.turno || '').trim();
+      let resolvedInstitucion = String(input.institucion || '').trim();
+      if (uid) {
+        try {
+          const safeUid = uid.replace(/["\\]/g, '');
+          const { data: uRow } = await db
+            .from('usuarios')
+            .select('turno, institucion')
+            .or(`user_id.eq."${safeUid}",id_user.eq."${safeUid}",usuario.eq."${safeUid}",email.eq."${safeUid}"`)
+            .limit(1)
+            .maybeSingle();
+          if (uRow) {
+            if (!resolvedTurno && uRow.turno) resolvedTurno = String(uRow.turno).trim();
+            if (!resolvedInstitucion && uRow.institucion) resolvedInstitucion = String(uRow.institucion).trim();
+          }
+        } catch {}
+      }
+      const turno = resolvedTurno || 'Mañana';
+      const institucion = resolvedInstitucion || 'Sede Central';
 
       const nowIso = new Date().toISOString();
+      let notasToSave: string | null = earlyExitReason || null;
+
+      // Validación obligatoria de justificante si el operador marca Salida antes de su hora oficial (hora Venezuela)
+      if (!isManualAction && tipo.toLowerCase() === 'salida') {
+        try {
+          const { data: cfgRows } = await db.from('config_horarios').select('clave, valor');
+          const cfgMap: Record<string, string> = {};
+          (cfgRows || []).forEach((c: any) => {
+            if (c?.clave) cfgMap[String(c.clave).toUpperCase()] = String(c.valor || '');
+          });
+
+          const shiftNorm = normalizeShiftLabel(turno);
+          let scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_MANANA, 14 * 60);
+          if (shiftNorm === 'tarde') {
+            scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_TARDE, 19 * 60);
+          } else if (shiftNorm === 'mixto') {
+            scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_MIXTO, 19 * 60);
+          }
+
+          const nowVetMinutes = getVenezuelaNowMinutes(nowIso);
+          if (nowVetMinutes < scheduledExitMinutes) {
+            const minutesEarly = scheduledExitMinutes - nowVetMinutes;
+            const scheduledFormatted = formatMinutes12h(scheduledExitMinutes);
+            if (earlyExitReason.length < 8) {
+              return {
+                success: false,
+                requiresEarlyExitReason: true,
+                scheduledExitTime: scheduledFormatted,
+                currentVetTime: formatVenezuelaTime(nowIso),
+                minutesEarly,
+                turno,
+                message: `Estás marcando salida ${minutesEarly} min antes de tu hora oficial (${scheduledFormatted}). Debes indicar el motivo o justificante (mínimo 8 caracteres).`,
+              };
+            }
+            estado = 'Salida Anticipada';
+            notasToSave = `Salida anticipada (${minutesEarly} min antes · Turno ${turno}): ${earlyExitReason}`;
+          }
+        } catch (cfgErr) {
+          console.warn('Advertencia validando horario de salida anticipada:', cfgErr);
+        }
+      }
+
       const { error: insErr } = await db.from('asistencias').insert({
         id_usuario: uid,
         nombre_completo: name,
@@ -1608,6 +1703,7 @@ export async function handleAsysAction(
         latitud: lat,
         longitud: lng,
         estado,
+        notas: notasToSave,
         distancia: dist,
         dispositivo_id: devId,
         timestamp: nowIso,
@@ -1618,7 +1714,10 @@ export async function handleAsysAction(
       }
       return {
         success: true,
-        message: `Asistencia de ${tipo} registrada exitosamente a las ${formatVenezuelaTime(nowIso)}`,
+        message:
+          estado === 'Salida Anticipada'
+            ? `Salida anticipada registrada con justificante a las ${formatVenezuelaTime(nowIso)}`
+            : `Asistencia de ${tipo} registrada exitosamente a las ${formatVenezuelaTime(nowIso)}`,
       };
     }
 

@@ -1574,6 +1574,62 @@
         </div>
     </div>
 
+    <!-- Modal Obligatorio: Justificante de Salida Anticipada -->
+    <div class="modal fade" id="earlyExitReasonModal" tabindex="-1" role="dialog" data-backdrop="static" data-keyboard="false" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered" role="document">
+            <div class="modal-content border-0 shadow-lg">
+                <div class="modal-header bg-warning text-dark">
+                    <h5 class="modal-title font-weight-bold">
+                        <i class="fas fa-exclamation-triangle mr-2"></i> Justificante de Salida Anticipada
+                    </h5>
+                    <button type="button" class="close text-dark" id="early-exit-close-x" data-dismiss="modal" aria-label="Cerrar">
+                        <span aria-hidden="true">&times;</span>
+                    </button>
+                </div>
+                <form id="early-exit-reason-form">
+                    <div class="modal-body">
+                        <div class="alert alert-warning small mb-3" id="early-exit-info-banner">
+                            Estás marcando salida antes de tu hora oficial de culminación de turno. Por favor indica el motivo o justificante.
+                        </div>
+                        <div class="mb-2">
+                            <label class="small font-weight-bold text-muted d-block mb-1">Accesos rápidos (opcional):</label>
+                            <div class="d-flex flex-wrap" style="gap: 6px;">
+                                <button type="button" class="btn btn-outline-secondary btn-sm early-exit-chip" data-text="Permiso autorizado por Coordinación: ">Permiso Coordinación</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm early-exit-chip" data-text="Cita médica / Motivo de salud: ">Cita médica / Salud</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm early-exit-chip" data-text="Horario académico / Clases: ">Clases / Estudios</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm early-exit-chip" data-text="Emergencia personal o familiar: ">Emergencia personal</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm early-exit-chip" data-text="Comisión de servicio / Diligencia institucional: ">Comisión de servicio</button>
+                            </div>
+                        </div>
+                        <div class="form-group mt-3 mb-1">
+                            <label class="small font-weight-bold" for="early-exit-reason-input">
+                                Motivo / Justificante obligatorio <span class="text-danger">*</span>
+                            </label>
+                            <textarea
+                                id="early-exit-reason-input"
+                                class="form-control"
+                                rows="3"
+                                minlength="8"
+                                maxlength="400"
+                                required
+                                placeholder="Explique brevemente el motivo de su salida antes de hora y quién autorizó (mínimo 8 caracteres)..."
+                            ></textarea>
+                            <small class="form-text text-muted">
+                                Este justificante quedará registrado en su asistencia y en el reporte oficial de Coordinación.
+                            </small>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal" id="early-exit-cancel-btn">Cancelar</button>
+                        <button type="submit" class="btn btn-warning font-weight-bold btn-sm text-dark" id="early-exit-submit-btn">
+                            <i class="fas fa-check mr-1"></i> Confirmar Salida con Justificante
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
     <!-- Librerías JS Principales -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.0/jquery.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/4.6.0/js/bootstrap.bundle.min.js"></script>
@@ -3597,12 +3653,16 @@ document.addEventListener("DOMContentLoaded", function() {
                 { data: "institucion" }, 
                 { data: "turno" }, 
                 { data: "type", className: "dt-center", render: function(d) { return '<span class="badge badge-pill badge-' + (d === "Entrada" ? "success" : "danger") + '">' + d + '</span>'; } }, 
-                { data: "status", className: "dt-center", render: function(d) { 
+                { data: "status", className: "dt-center", render: function(d, type, row) { 
                     let b = 'primary'; 
-                    if (d === 'Fuera de Rango') b = 'warning'; 
+                    if (d === 'Fuera de Rango' || d === 'Salida Anticipada') b = 'warning'; 
                     if (d === 'Registro Manual' || d === 'Cierre Manual') b = 'info'; 
                     if (d === 'Cierre Automático') b = 'secondary'; 
-                    return '<span class="badge badge-' + b + '">' + d + '</span>'; 
+                    let html = '<span class="badge badge-' + b + '">' + d + '</span>';
+                    if (row && row.notas) {
+                        html += '<div class="small text-muted mt-1" style="max-width:220px; white-space:normal; line-height:1.2;">' + $('<div>').text(row.notas).html() + '</div>';
+                    }
+                    return html;
                 }}, 
                 { data: "distance", className: "dt-center" }
             ], 
@@ -4047,6 +4107,74 @@ document.addEventListener("DOMContentLoaded", function() {
         }); 
     }
 
+    let pendingEarlyExitPayload = null;
+
+    function openEarlyExitReasonModal(serverResp, payload, isModalFlow) {
+        pendingEarlyExitPayload = { ...payload, isModalFlow: Boolean(isModalFlow) };
+        const infoHtml = '<strong>Salida antes de hora detectada</strong><br>' +
+            'Turno asignado: <strong>' + (serverResp.turno || currentUser.turno || 'Mañana') + '</strong> · ' +
+            'Hora oficial de salida: <strong>' + (serverResp.scheduledExitTime || '') + '</strong> · ' +
+            'Hora actual: <strong>' + (serverResp.currentVetTime || '') + '</strong> ' +
+            '(faltan <strong>' + (serverResp.minutesEarly || 0) + ' min</strong>).<br>' +
+            'Debe indicar el motivo o justificante para completar su registro de salida.';
+        $('#early-exit-info-banner').html(infoHtml);
+        $('#early-exit-reason-input').val('');
+        $('#early-exit-submit-btn').prop('disabled', false).html('<i class="fas fa-check mr-1"></i> Confirmar Salida con Justificante');
+        $('#earlyExitReasonModal').modal('show');
+    }
+
+    $(document).on('click', '.early-exit-chip', function() {
+        const prefix = $(this).data('text') || '';
+        const $ta = $('#early-exit-reason-input');
+        $ta.val(prefix).focus();
+    });
+
+    $(document).on('submit', '#early-exit-reason-form', function(e) {
+        e.preventDefault();
+        if (!pendingEarlyExitPayload) return;
+        const reason = String($('#early-exit-reason-input').val() || '').trim();
+        if (reason.length < 8) {
+            showNotification('Atención', 'Por favor indique un justificante más detallado (mínimo 8 caracteres).', 'warning');
+            return;
+        }
+        const $btn = $('#early-exit-submit-btn');
+        $btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin mr-1"></i> Registrando...');
+
+        const isModalFlow = pendingEarlyExitPayload.isModalFlow;
+        const payloadToSend = {
+            userId: pendingEarlyExitPayload.userId,
+            name: pendingEarlyExitPayload.name,
+            turno: pendingEarlyExitPayload.turno,
+            institucion: pendingEarlyExitPayload.institucion,
+            type: pendingEarlyExitPayload.type,
+            lat: pendingEarlyExitPayload.lat,
+            lon: pendingEarlyExitPayload.lon,
+            accuracy: pendingEarlyExitPayload.accuracy,
+            earlyExitReason: reason
+        };
+
+        google.script.run
+            .withSuccessHandler(function(res) {
+                $btn.prop('disabled', false).html('<i class="fas fa-check mr-1"></i> Confirmar Salida con Justificante');
+                $('#earlyExitReasonModal').modal('hide');
+                pendingEarlyExitPayload = null;
+                if (isModalFlow) {
+                    onModalRecordSuccess(res);
+                } else {
+                    onRecordSuccess(res);
+                }
+            })
+            .withFailureHandler(function(err) {
+                $btn.prop('disabled', false).html('<i class="fas fa-check mr-1"></i> Confirmar Salida con Justificante');
+                if (isModalFlow) {
+                    onModalRecordFailure(err);
+                } else {
+                    onRecordFailure(err);
+                }
+            })
+            .recordAttendance(payloadToSend);
+    });
+
     function processGeolocation(type) { 
         if (!navigator.geolocation) {
             onRecordFailure({ message: "Geolocalización no soportada por este navegador o dispositivo." });
@@ -4057,14 +4185,18 @@ document.addEventListener("DOMContentLoaded", function() {
         navigator.geolocation.getCurrentPosition(
             function(p) {
                 console.log("GPS capturado con éxito. Lat:", p.coords.latitude, "Lon:", p.coords.longitude, "Precisión (m):", p.coords.accuracy);
-                google.script.run.withSuccessHandler(onRecordSuccess).withFailureHandler(onRecordFailure).recordAttendance({ 
+                const payload = { 
                     userId: currentUser.userId, 
                     name: currentUser.name, 
+                    turno: currentUser.turno,
+                    institucion: currentUser.institucion,
                     type: type, 
                     lat: p.coords.latitude, 
                     lon: p.coords.longitude,
                     accuracy: p.coords.accuracy
-                });
+                };
+                pendingEarlyExitPayload = { ...payload, isModalFlow: false };
+                google.script.run.withSuccessHandler(onRecordSuccess).withFailureHandler(onRecordFailure).recordAttendance(payload);
             }, 
             function(error) {
                 let errorMsg = "No se pudo obtener ubicación.";
@@ -4103,7 +4235,18 @@ document.addEventListener("DOMContentLoaded", function() {
     function onRecordSuccess(r) { 
         $("#scan-spinner").hide(); 
         $("#action-buttons").show();
+        if (r && r.requiresEarlyExitReason) {
+            openEarlyExitReasonModal(r, pendingEarlyExitPayload || {
+                userId: currentUser.userId,
+                name: currentUser.name,
+                turno: currentUser.turno,
+                institucion: currentUser.institucion,
+                type: 'Salida'
+            }, false);
+            return;
+        }
         if (r.success) {
+            pendingEarlyExitPayload = null;
             showNotification("Éxito", r.message, "success");
             if (cachedUserData) {
                 cachedUserData.attendance = null;
@@ -5055,12 +5198,16 @@ document.addEventListener("DOMContentLoaded", function() {
                 { data: "institucion" }, 
                 { data: "turno" }, 
                 { data: "type", className: "dt-center", render: function(d) { return '<span class="badge badge-pill badge-' + (d === "Entrada" ? "success" : "danger") + '">' + d + '</span>'; } }, 
-                { data: "status", className: "dt-center", render: function(d) { 
+                { data: "status", className: "dt-center", render: function(d, type, row) { 
                     let b = 'primary'; 
-                    if (d === 'Fuera de Rango') b = 'warning'; 
+                    if (d === 'Fuera de Rango' || d === 'Salida Anticipada') b = 'warning'; 
                     if (d === 'Registro Manual' || d === 'Cierre Manual') b = 'info'; 
                     if (d === 'Cierre Automático') b = 'secondary'; 
-                    return '<span class="badge badge-' + b + '">' + d + '</span>'; 
+                    let html = '<span class="badge badge-' + b + '">' + d + '</span>';
+                    if (row && row.notas) {
+                        html += '<div class="small text-muted mt-1" style="max-width:220px; white-space:normal; line-height:1.2;">' + $('<div>').text(row.notas).html() + '</div>';
+                    }
+                    return html;
                 }}, 
                 { data: "distance", className: "dt-center" }
             ],
@@ -5632,188 +5779,6 @@ document.addEventListener("DOMContentLoaded", function() {
 
         google.script.run.withSuccessHandler(function(res) {
             btn.prop('disabled', false).html(orig);
-            if (res.success) {
-                $('#coordSubstitutionModal').modal('hide');
-                showNotification('Éxito', res.message, 'success');
-                populateCoordSubstitutionsTable();
-                updateCoordStats();
-            } else {
-                showNotification('Error', res.message, 'danger');
-            }
-        }).withFailureHandler(function(err) {
-            btn.prop('disabled', false).html(orig);
-            showNotification('Error', err.message, 'danger');
-        }).createSubstitution(data);
-    }
-
-    function handleCoordUpdateSubstitutionStatus(button, newStatus) {
-        const subId = $(button).data('id');
-        if (!confirm('¿Seguro que desea ' + newStatus + ' esta suplencia?')) return;
-        
-        const icon = $(button).html();
-        $(button).prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i>');
-        
-        google.script.run.withSuccessHandler(function(res) {
-            if (res.success) {
-                showNotification('Éxito', res.message, 'success');
-                populateCoordSubstitutionsTable();
-                updateCoordStats();
-            } else {
-                showNotification('Error', res.message, 'danger');
-                $(button).prop('disabled', false).html(icon);
-            }
-        }).withFailureHandler(function(err) {
-            showNotification('Error', err.message, 'danger');
-            $(button).prop('disabled', false).html(icon);
-        }).updateSubstitutionStatus(subId, newStatus, currentUser.userId);
-    }
-
-    function handleCoordDeleteSubstitution() {
-        const subId = $(this).data('id');
-        if (!confirm('¿Seguro de eliminar este registro?')) return;
-        
-        google.script.run.withSuccessHandler(function(res) {
-            if (res.success) {
-                showNotification('Éxito', res.message, 'success');
-                populateCoordSubstitutionsTable();
-                updateCoordStats();
-            } else {
-                showNotification('Error', res.message, 'danger');
-            }
-        }).withFailureHandler(function(err) {
-            showNotification('Error', err.message, 'danger');
-        }).deleteSubstitution(subId, currentUser.userId);
-    }
-
-    function updateCoordStats() {
-        const s = '<div class="spinner-border spinner-border-sm"></div>'; 
-        $('#coord-stats-total-users, #coord-stats-today-checks, #coord-stats-pending-perms, #coord-stats-pending-subs').html(s);
-        google.script.run.withSuccessHandler(function(stats) {
-            $('#coord-stats-total-users').text(stats.totalUsers);
-            $('#coord-stats-today-checks').text(stats.todayChecks);
-            $('#coord-stats-pending-perms').text(stats.pendingPerms);
-            $('#coord-stats-pending-subs').text(stats.pendingSubs);
-        }).getCoordDashboardStats(currentUser.areas);
-    }
-
-    // Arranque de la App con Nexus SSO - Forzado Atómico
-    (async function() { 
-        try {
-            const ssoRes = await fetch('/api/auth/me?t=' + Date.now());
-            const ssoData = await ssoRes.json();
-            if (ssoData && ssoData.authenticated && ssoData.user) {
-                const u = ssoData.user;
-                console.log('[ASYS] Nexus SSO - Autenticando usuario activo:', u.email, u.role, u.subRol);
-                
-                // Limpiar cualquier residuo de usuario previo
-                sessionStorage.clear();
-                
-                currentUser = {
-                    userId: u.userId || u.id,
-                    name: u.name,
-                    role: u.role || (u.isAdmin ? (u.isSuperAdmin ? 'Superadmin' : 'Admin') : 'Operador'),
-                    subRol: u.subRol || (u.isSuperAdmin ? 'Superadmin' : (u.isAdmin ? 'coordinador general' : 'Operador/a')),
-                    isSuperAdmin: Boolean(u.isSuperAdmin),
-                    isAdmin: Boolean(u.isAdmin),
-                    foto: u.fotoUrl || '',
-                    areas: u.areas || [],
-                    email: u.email,
-                    masterQRId: "QR-MAESTRO-ASISTENCIA-V1"
-                };
-                sessionStorage.setItem("currentUser", JSON.stringify(currentUser));
-                masterQRId = currentUser.masterQRId;
-                
-                // Enrutamiento directo e instantáneo al panel del rol activo
-                routeByRole(currentUser);
-                return;
-            } else {
-                console.warn('[ASYS] No hay sesión activa en Nexus. Limpiando almacenamiento.');
-                sessionStorage.clear();
-                loadLoginPage();
-                return;
-            }
-        } catch (ssoErr) {
-            console.warn('[ASYS] Error verificando SSO:', ssoErr);
-        }
-
-        let u = sessionStorage.getItem("currentUser"); 
-        if (u) {
-            currentUser = JSON.parse(u);
-            masterQRId = currentUser.masterQRId || "QR-MAESTRO-ASISTENCIA-V1";
-            routeByRole(currentUser);
-        } else {
-            loadLoginPage();
-        }
-    })();
-
-    // =======================================================
-    // ============= MODULO DE AMONESTACIONES =================
-    // =======================================================
-    
-    // --- SECCIÓN: CONFIG HORARIOS ---
-    function populateConfigHorarios() {
-        function render(configs) {
-            configs.forEach(c => {
-                if (c.clave === 'HORA_ENTRADA_MANANA') $('#cfg-in-manana').val(c.valor);
-                if (c.clave === 'HORA_SALIDA_MANANA') $('#cfg-out-manana').val(c.valor);
-                if (c.clave === 'HORA_ENTRADA_TARDE') $('#cfg-in-tarde').val(c.valor);
-                if (c.clave === 'HORA_SALIDA_TARDE') $('#cfg-out-tarde').val(c.valor);
-                if (c.clave === 'HORA_ENTRADA_MIXTO') $('#cfg-in-mixto').val(c.valor);
-                if (c.clave === 'HORA_SALIDA_MIXTO') $('#cfg-out-mixto').val(c.valor);
-                if (c.clave === 'TOLERANCIA_RETARDO_MIN') $('#cfg-tolerancia').val(c.valor);
-                if (c.clave === 'GPS_LATITUD') $('#cfg-gps-latitud').val(c.valor);
-                if (c.clave === 'GPS_LONGITUD') $('#cfg-gps-longitud').val(c.valor);
-                if (c.clave === 'GPS_RADIO_METEROS' || c.clave === 'GPS_RADIO_METROS') $('#cfg-gps-radio').val(c.valor);
-            });
-        }
-        if (cachedAdminData && cachedAdminData.configHorarios) {
-            render(cachedAdminData.configHorarios);
-            return;
-        }
-        google.script.run.withSuccessHandler(render).getConfigHorarios();
-    }
-
-    function handleSaveConfigHorarios(e) {
-        e.preventDefault();
-        const btn = $('#config-horarios-form button[type="submit"]');
-        const orig = btn.html();
-        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i>');
-
-        const configs = [
-            { clave: 'HORA_ENTRADA_MANANA', valor: $('#cfg-in-manana').val() },
-            { clave: 'HORA_SALIDA_MANANA', valor: $('#cfg-out-manana').val() },
-            { clave: 'HORA_ENTRADA_TARDE', valor: $('#cfg-in-tarde').val() },
-            { clave: 'HORA_SALIDA_TARDE', valor: $('#cfg-out-tarde').val() },
-            { clave: 'HORA_ENTRADA_MIXTO', valor: $('#cfg-in-mixto').val() },
-            { clave: 'HORA_SALIDA_MIXTO', valor: $('#cfg-out-mixto').val() },
-            { clave: 'TOLERANCIA_RETARDO_MIN', valor: $('#cfg-tolerancia').val() }
-        ];
-
-        if (isUserSuperAdmin(currentUser)) {
-            configs.push({ clave: 'GPS_LATITUD', valor: $('#cfg-gps-latitud').val() });
-            configs.push({ clave: 'GPS_LONGITUD', valor: $('#cfg-gps-longitud').val() });
-            configs.push({ clave: 'GPS_RADIO_METROS', valor: $('#cfg-gps-radio').val() });
-        }
-
-        google.script.run.withSuccessHandler(function(res) {
-            btn.prop('disabled', false).html(orig);
-            if (res.success) {
-                showNotification('Éxito', res.message, 'success');
-            } else {
-                showNotification('Error', res.message, 'danger');
-            }
-        }).withFailureHandler(function(err) {
-            btn.prop('disabled', false).html(orig);
-            showNotification('Error', err.message, 'danger');
-        }).saveConfigHorarios(configs, currentUser.userId);
-    }
-
-    function handleSetupTriggers() {
-        const btn = $('#setup-triggers-btn');
-        const orig = btn.html();
-        if (!confirm('¿Desea configurar los triggers automáticos de cierre y verificación de asistencia? Esto sobreescribirá triggers existentes.')) return;
-        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i> Configurando...');
-        
         google.script.run.withSuccessHandler(function(res) {
             btn.prop('disabled', false).html(orig);
             if (res.success) {
@@ -6804,17 +6769,21 @@ document.addEventListener("DOMContentLoaded", function() {
         navigator.geolocation.getCurrentPosition(
             function(p) {
                 console.log("GPS modal capturado con éxito. Lat:", p.coords.latitude, "Lon:", p.coords.longitude, "Precisión (m):", p.coords.accuracy);
+                const modalPayload = {
+                    userId: currentUser.userId,
+                    name: currentUser.name,
+                    turno: currentUser.turno,
+                    institucion: currentUser.institucion,
+                    type: type,
+                    lat: p.coords.latitude,
+                    lon: p.coords.longitude,
+                    accuracy: p.coords.accuracy
+                };
+                pendingEarlyExitPayload = { ...modalPayload, isModalFlow: true };
                 google.script.run
                     .withSuccessHandler(onModalRecordSuccess)
                     .withFailureHandler(onModalRecordFailure)
-                    .recordAttendance({
-                        userId: currentUser.userId,
-                        name: currentUser.name,
-                        type: type,
-                        lat: p.coords.latitude,
-                        lon: p.coords.longitude,
-                        accuracy: p.coords.accuracy
-                    });
+                    .recordAttendance(modalPayload);
             },
             function(error) {
                 let errorMsg = "No se pudo obtener ubicación.";
@@ -6856,7 +6825,18 @@ document.addEventListener("DOMContentLoaded", function() {
     function onModalRecordSuccess(r) {
         $("#modal-scan-spinner").hide();
         $("#modal-action-buttons").show();
+        if (r && r.requiresEarlyExitReason) {
+            openEarlyExitReasonModal(r, pendingEarlyExitPayload || {
+                userId: currentUser.userId,
+                name: currentUser.name,
+                turno: currentUser.turno,
+                institucion: currentUser.institucion,
+                type: 'Salida'
+            }, true);
+            return;
+        }
         if (r.success) {
+            pendingEarlyExitPayload = null;
             showNotification("Éxito", r.message, "success");
             populateModalUserTable(true);
             updateModalStatus();
