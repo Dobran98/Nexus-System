@@ -272,15 +272,23 @@ async function fetchAttendanceList(db: any, userIdOrAdmin = 'admin', startDateSt
   ]);
   if (error || !rows) return [];
   const lookup = isGlobalView ? buildUserAliasLookup(allUsers) : null;
-  return rows.map((r: any) => {
-    const mapped = mapAttendanceRow(r);
-    if (!lookup) return mapped;
-    const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
-    return {
-      ...mapped,
-      isOperatorOnly: !(matched && isLeadershipOrAdminRow(matched)),
-    };
-  });
+  return rows
+    .filter((r: any) => {
+      if (!lookup) return true;
+      const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
+      // Excluir usuarios eliminados o suspendidos/inactivos de la vista activa de asistencias
+      if (!matched || String(matched.estado || 'Activo').toLowerCase() === 'inactivo') return false;
+      return true;
+    })
+    .map((r: any) => {
+      const mapped = mapAttendanceRow(r);
+      if (!lookup) return mapped;
+      const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
+      return {
+        ...mapped,
+        isOperatorOnly: !(matched && isLeadershipOrAdminRow(matched)),
+      };
+    });
 }
 
 async function computeAdminStats(db: any, users: any[], startDate?: string, endDate?: string) {
@@ -446,9 +454,10 @@ async function computeHoursReport(db: any, startDate?: string, endDate?: string,
   const userMap: Record<string, any> = {};
   rows.forEach((r: any) => {
     const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
-    // Reportes de horas y asistencia: excluir coordinadores, supervisores, admins, superadmins y fundadores
-    if (matched && isLeadershipOrAdminRow(matched)) return;
-    const uid = matched?.userId || r.id_usuario || 'unknown';
+    // Excluir usuarios eliminados, suspendidos/inactivos y roles de coordinación/administración
+    if (!matched || String(matched.estado || 'Activo').toLowerCase() === 'inactivo') return;
+    if (isLeadershipOrAdminRow(matched)) return;
+    const uid = matched.userId || r.id_usuario || 'unknown';
     if (!userMap[uid]) {
       userMap[uid] = {
         userId: uid,
@@ -582,9 +591,10 @@ async function computeCompleteAttendanceReport(
     const ymd = getVenezuelaDateYmd(rawTs);
     if (!ymd || ymd < start || ymd > end) return;
     const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
-    // Excluir cualquier marcación perteneciente a coordinadores, supervisores, admins, superadmins o fundadores
-    if (matched && isLeadershipOrAdminRow(matched)) return;
-    const canonicalId = matched?.userId || String(r.id_usuario || r.nombre_completo || 'unknown').trim();
+    // Excluir usuarios eliminados, suspendidos/inactivos y roles de coordinación/administración
+    if (!matched || String(matched.estado || 'Activo').toLowerCase() === 'inactivo') return;
+    if (isLeadershipOrAdminRow(matched)) return;
+    const canonicalId = matched.userId;
 
     if (!usersById.has(canonicalId)) {
       usersById.set(canonicalId, {
@@ -926,7 +936,8 @@ async function computeComprehensiveReport(
     const rawTs = r.timestamp || r.created_at;
     if (!rawTs) return;
     const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
-    if (matched && isLeadershipOrAdminRow(matched)) return;
+    if (!matched || String(matched.estado || 'Activo').toLowerCase() === 'inactivo') return;
+    if (isLeadershipOrAdminRow(matched)) return;
     const ymd = getVenezuelaDateYmd(rawTs);
     const hora = formatVenezuelaTime(rawTs);
     const nombre = matched?.name || r.nombre_completo || r.id_usuario || 'Usuario';
@@ -1045,16 +1056,22 @@ async function computeAbsentees(db: any, users: any[]) {
 
 async function computeOpenSessions(db: any) {
   const today = getVenezuelaDateYmd();
-  const { data: rows } = await db
-    .from('asistencias')
-    .select('id_usuario, nombre_completo, tipo, timestamp')
-    .gte('timestamp', vetDayStartIso(today))
-    .order('timestamp', { ascending: true });
+  const [{ data: rows }, allUsers] = await Promise.all([
+    db
+      .from('asistencias')
+      .select('id_usuario, nombre_completo, tipo, timestamp')
+      .gte('timestamp', vetDayStartIso(today))
+      .order('timestamp', { ascending: true }),
+    fetchUsersList(db, true),
+  ]);
 
   if (!rows || rows.length === 0) return [];
+  const lookup = buildUserAliasLookup(allUsers);
   const latestByUser: Record<string, any> = {};
   rows.forEach((r: any) => {
-    latestByUser[r.id_usuario] = r;
+    const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
+    if (!matched || String(matched.estado || 'Activo').toLowerCase() === 'inactivo') return;
+    latestByUser[matched.userId || r.id_usuario] = r;
   });
 
   return Object.values(latestByUser)

@@ -41,7 +41,8 @@ import {
   Upload,
   FileSpreadsheet,
   Calendar,
-  Download
+  Download,
+  Archive
 } from 'lucide-react';
 import { NotificationCenter } from '@/components/NotificationCenter';
 import { AsysAdminBridgeModal } from '@/components/AsysAdminBridgeModal';
@@ -110,6 +111,13 @@ export default function UsersManagementPage() {
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [isCurrentUserSuperAdmin, setIsCurrentUserSuperAdmin] = useState(false);
+  const [isCurrentUserFounderDev, setIsCurrentUserFounderDev] = useState(false);
+  const [isArchiveOpen, setIsArchiveOpen] = useState(false);
+  const [archiveTab, setArchiveTab] = useState<'users' | 'attendance'>('users');
+  const [archivedUsers, setArchivedUsers] = useState<any[]>([]);
+  const [archivedAttendance, setArchivedAttendance] = useState<any[]>([]);
+  const [loadingArchive, setLoadingArchive] = useState(false);
+  const [archiveSearch, setArchiveSearch] = useState('');
   
   // Modales
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -401,6 +409,9 @@ export default function UsersManagementPage() {
         if (data.isSuperAdmin !== undefined) {
           setIsCurrentUserSuperAdmin(!!data.isSuperAdmin);
         }
+        if (data.isFundadorDev !== undefined) {
+          setIsCurrentUserFounderDev(!!data.isFundadorDev);
+        }
       }
     } catch (err) {
       console.error('Error fetching users:', err);
@@ -677,6 +688,8 @@ export default function UsersManagementPage() {
 
       const rawList: UserItem[] = Array.isArray(data.users) ? data.users : [];
       const nominaUsers = rawList.filter((u) => {
+        // Excluir usuarios suspendidos/inactivos de la nómina
+        if (!u.is_active) return false;
         const roleLow = `${u.role_name || ''} ${u.sub_rol || ''}`.toLowerCase();
         const idLow = `${u.email || ''} ${u.legacy_username || ''} ${u.full_name || ''}`.toLowerCase();
         if (roleLow.includes('superadmin') || roleLow.includes('fundador')) return false;
@@ -748,13 +761,69 @@ export default function UsersManagementPage() {
 
       setFeedback({
         type: 'success',
-        message: `Nómina descargada en Excel (${rows.length} colaboradores, sin Superadmin ni Fundador).`,
+        message: `Nómina descargada en Excel (${rows.length} colaboradores activos, sin Superadmin, Fundador ni suspendidos).`,
       });
     } catch (err: any) {
       setFeedback({ type: 'error', message: err?.message || 'Error al generar el Excel de nómina.' });
     } finally {
       setDownloadingNomina(false);
     }
+  };
+
+  const fetchArchiveData = async () => {
+    setLoadingArchive(true);
+    try {
+      const res = await fetch('/api/admin/archive');
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setArchivedUsers(data.archivedUsers || []);
+        setArchivedAttendance(data.archivedAttendance || []);
+      } else {
+        setFeedback({ type: 'error', message: data.error || 'No se pudo cargar el Archivo Histórico.' });
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Error de conexión cargando archivo histórico.' });
+    } finally {
+      setLoadingArchive(false);
+    }
+  };
+
+  const handleDownloadArchiveExcel = () => {
+    const today = getTodayVetYmd();
+    downloadXlsxWorkbook(`Archivo_Historico_Dev_${today}.xlsx`, [
+      {
+        name: 'Usuarios Archivados',
+        columns: [
+          { key: 'archived_at_vet', header: 'Fecha Archivo (VET)', width: 22 },
+          { key: 'motivo', header: 'Motivo', width: 14 },
+          { key: 'nombre_completo', header: 'Nombre Completo', width: 28 },
+          { key: 'email', header: 'Correo', width: 28 },
+          { key: 'cedula', header: 'Cédula', width: 16 },
+          { key: 'rol', header: 'Rol', width: 16 },
+          { key: 'sub_rol', header: 'Sub-Rol', width: 20 },
+          { key: 'turno', header: 'Turno', width: 14 },
+          { key: 'institucion', header: 'Institución', width: 22 },
+          { key: 'attendance_count', header: 'Marcaciones Archivadas', width: 22 },
+          { key: 'archived_by', header: 'Archivado Por', width: 18 },
+        ],
+        rows: archivedUsers,
+      },
+      {
+        name: 'Asistencias Archivadas',
+        columns: [
+          { key: 'timestamp_vet', header: 'Fecha y Hora (VET)', width: 24 },
+          { key: 'nombre_completo', header: 'Colaborador', width: 28 },
+          { key: 'archived_user_email', header: 'Correo', width: 26 },
+          { key: 'tipo', header: 'Tipo', width: 12 },
+          { key: 'estado', header: 'Estado Marcaje', width: 18 },
+          { key: 'turno', header: 'Turno', width: 14 },
+          { key: 'institucion', header: 'Institución', width: 22 },
+          { key: 'archived_reason', header: 'Motivo Archivo', width: 16 },
+          { key: 'archived_at_vet', header: 'Fecha Archivo (VET)', width: 22 },
+        ],
+        rows: archivedAttendance,
+      },
+    ]);
   };
 
   // Resolver rango de fechas para Descargar Asistencia
@@ -943,70 +1012,7 @@ export default function UsersManagementPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={handleDownloadNomina}
-              disabled={downloadingNomina}
-              title="Descargar nómina completa en Excel (desde Coordinador General hacia abajo)"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-950/50 hover:bg-cyan-900/60 border border-cyan-800/60 text-cyan-300 font-bold text-xs transition-all cursor-pointer disabled:opacity-50"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-cyan-400" />
-              <span>{downloadingNomina ? 'Generando...' : 'Descargar Nómina'}</span>
-            </button>
-
-            <button
-              onClick={() => setIsAttendanceExportOpen(true)}
-              title="Descargar Excel de asistencia ASYS por día, semana, mes o rango de fechas"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-950/50 hover:bg-teal-900/60 border border-teal-800/60 text-teal-300 font-bold text-xs transition-all cursor-pointer"
-            >
-              <Calendar className="w-4 h-4 text-teal-400" />
-              <span>Descargar Asistencia</span>
-            </button>
-
-            {allowedModals.asys_admin_bridge_modal && (
-              <button
-                onClick={() => setIsAsysControlOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-950/40 hover:bg-emerald-900/60 border border-emerald-800/60 text-emerald-300 font-bold text-xs transition-all cursor-pointer"
-              >
-                <QrCode className="w-4 h-4 text-emerald-400" />
-                <span>Control ASYS</span>
-              </button>
-            )}
-
-            <button
-              onClick={() => {
-                setIsScoringOpen(true);
-                fetchScoring(scoringDate);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-950/40 hover:bg-amber-900/60 border border-amber-800/60 text-amber-300 font-bold text-xs transition-all cursor-pointer"
-            >
-              <Award className="w-4 h-4 text-amber-400" />
-              <span>Scoring & FIT</span>
-            </button>
-
-            {isCurrentUserSuperAdmin && (
-              <button
-                onClick={() => {
-                  setIsLifecycleOpen(true);
-                  fetchStorageStats();
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-950/40 hover:bg-purple-900/60 border border-purple-800/60 text-purple-300 font-bold text-xs transition-all cursor-pointer"
-              >
-                <Database className="w-4 h-4 text-purple-400" />
-                <span>Purga 500MB</span>
-              </button>
-            )}
-
-            {allowedModals.emitir_aviso_modal && (
-              <button
-                onClick={() => setIsBroadcastOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/60 text-rose-300 font-bold text-xs transition-all cursor-pointer"
-              >
-                <Megaphone className="w-4 h-4 text-rose-400" />
-                <span>Emitir Aviso</span>
-              </button>
-            )}
-
+          <div className="flex items-center gap-2.5 shrink-0">
             {allowedModals.notificaciones_modal && <NotificationCenter />}
             <button
               onClick={() => setIsCreateOpen(true)}
@@ -1125,6 +1131,90 @@ export default function UsersManagementPage() {
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
+          </div>
+        </div>
+
+        {/* ── BARRA DE ACCIONES, DESCARGAS Y HERRAMIENTAS ── */}
+        <div className="p-3.5 rounded-2xl bg-slate-900/60 border border-slate-800/80 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleDownloadNomina}
+              disabled={downloadingNomina}
+              title="Descargar nómina activa en Excel (desde Coordinador General hacia abajo, sin Superadmin, Fundador ni suspendidos)"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-950/60 hover:bg-cyan-900/70 border border-cyan-800/70 text-cyan-200 font-bold text-xs transition-all cursor-pointer disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-cyan-400" />
+              <span>{downloadingNomina ? 'Generando...' : 'Descargar Nómina'}</span>
+            </button>
+
+            <button
+              onClick={() => setIsAttendanceExportOpen(true)}
+              title="Descargar Excel de asistencia ASYS por día, semana, mes o rango de fechas"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-950/60 hover:bg-teal-900/70 border border-teal-800/70 text-teal-200 font-bold text-xs transition-all cursor-pointer"
+            >
+              <Calendar className="w-4 h-4 text-teal-400" />
+              <span>Descargar Asistencia</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {allowedModals.asys_admin_bridge_modal && (
+              <button
+                onClick={() => setIsAsysControlOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-950/50 hover:bg-emerald-900/60 border border-emerald-800/60 text-emerald-300 font-bold text-xs transition-all cursor-pointer"
+              >
+                <QrCode className="w-4 h-4 text-emerald-400" />
+                <span>Control ASYS</span>
+              </button>
+            )}
+
+            <button
+              onClick={() => {
+                setIsScoringOpen(true);
+                fetchScoring(scoringDate);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-950/50 hover:bg-amber-900/60 border border-amber-800/60 text-amber-300 font-bold text-xs transition-all cursor-pointer"
+            >
+              <Award className="w-4 h-4 text-amber-400" />
+              <span>Scoring & FIT</span>
+            </button>
+
+            {allowedModals.emitir_aviso_modal && (
+              <button
+                onClick={() => setIsBroadcastOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-950/50 hover:bg-rose-900/60 border border-rose-800/60 text-rose-300 font-bold text-xs transition-all cursor-pointer"
+              >
+                <Megaphone className="w-4 h-4 text-rose-400" />
+                <span>Emitir Aviso</span>
+              </button>
+            )}
+
+            {isCurrentUserSuperAdmin && (
+              <button
+                onClick={() => {
+                  setIsLifecycleOpen(true);
+                  fetchStorageStats();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-950/50 hover:bg-purple-900/60 border border-purple-800/60 text-purple-300 font-bold text-xs transition-all cursor-pointer"
+              >
+                <Database className="w-4 h-4 text-purple-400" />
+                <span>Purga 500MB</span>
+              </button>
+            )}
+
+            {isCurrentUserFounderDev && (
+              <button
+                onClick={() => {
+                  setIsArchiveOpen(true);
+                  fetchArchiveData();
+                }}
+                title="Respaldo histórico de usuarios suspendidos/eliminados y sus asistencias (Solo Fundador Dev)"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-600/60 text-amber-200 font-bold text-xs transition-all cursor-pointer"
+              >
+                <Archive className="w-4 h-4 text-amber-400" />
+                <span>Archivo Histórico Dev</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -2557,6 +2647,219 @@ export default function UsersManagementPage() {
                   <Download className="w-3.5 h-3.5" />
                   <span>{exportingAttendance ? 'Generando Excel...' : 'Descargar Excel (.xlsx)'}</span>
                 </button>
+              </div>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
+
+      {/* ── MODAL ARCHIVO HISTÓRICO (EXCLUSIVO FUNDADOR DEV) ── */}
+      {isArchiveOpen && isCurrentUserFounderDev && (
+        <ModalPortal>
+          <div className="fixed inset-0 z-[9999] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+            <div className="w-full max-w-5xl max-h-[90vh] bg-slate-900 border border-amber-700/40 rounded-3xl shadow-2xl flex flex-col overflow-hidden my-auto">
+              <div className="px-6 py-4 border-b border-slate-800 bg-slate-950/70 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="h-10 w-10 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+                    <Archive className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-bold text-white flex items-center gap-2">
+                      Archivo Histórico de Usuarios & Asistencias
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-700 font-black">
+                        SOLO FUNDADOR DEV
+                      </span>
+                    </h2>
+                    <p className="text-[11px] text-slate-400">
+                      Respaldo íntegro de personal suspendido o eliminado (removido de nómina y asistencia activa)
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsArchiveOpen(false)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="px-6 py-3 bg-slate-950/40 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setArchiveTab('users')}
+                    className={`px-3.5 py-1.5 rounded-xl cursor-pointer transition-all ${
+                      archiveTab === 'users'
+                        ? 'bg-amber-500 text-slate-950 font-black'
+                        : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    Usuarios Archivados ({archivedUsers.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setArchiveTab('attendance')}
+                    className={`px-3.5 py-1.5 rounded-xl cursor-pointer transition-all ${
+                      archiveTab === 'attendance'
+                        ? 'bg-sky-600 text-white font-black'
+                        : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    Asistencias Archivadas ({archivedAttendance.length})
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="Filtrar por nombre o correo..."
+                    value={archiveSearch}
+                    onChange={(e) => setArchiveSearch(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleDownloadArchiveExcel}
+                    disabled={archivedUsers.length === 0 && archivedAttendance.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-950/70 hover:bg-emerald-900/70 border border-emerald-700 text-emerald-300 text-xs font-bold cursor-pointer disabled:opacity-40"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Excel Histórico</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-6">
+                {loadingArchive ? (
+                  <div className="py-12 text-center text-slate-400 flex items-center justify-center gap-2 text-xs">
+                    <RefreshCw className="w-4 h-4 animate-spin text-amber-400" />
+                    <span>Cargando respaldo histórico...</span>
+                  </div>
+                ) : archiveTab === 'users' ? (
+                  archivedUsers.filter((u) => {
+                    const q = archiveSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return `${u.nombre_completo || ''} ${u.email || ''} ${u.cedula || ''} ${u.motivo || ''}`
+                      .toLowerCase()
+                      .includes(q);
+                  }).length === 0 ? (
+                    <div className="py-12 text-center text-slate-500 text-xs">
+                      No hay usuarios archivados aún.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto rounded-2xl border border-slate-800">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-950 text-slate-400 text-[10px] uppercase">
+                            <th className="py-3 px-3">Fecha Archivo</th>
+                            <th className="py-3 px-3">Motivo</th>
+                            <th className="py-3 px-3">Colaborador</th>
+                            <th className="py-3 px-3">Rol / Turno</th>
+                            <th className="py-3 px-3 text-center">Asistencias</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/70">
+                          {archivedUsers
+                            .filter((u) => {
+                              const q = archiveSearch.trim().toLowerCase();
+                              if (!q) return true;
+                              return `${u.nombre_completo || ''} ${u.email || ''} ${u.cedula || ''} ${u.motivo || ''}`
+                                .toLowerCase()
+                                .includes(q);
+                            })
+                            .map((u) => (
+                              <tr key={u.archive_id} className="hover:bg-slate-800/30">
+                                <td className="py-2.5 px-3 font-mono text-[11px] text-slate-300">{u.archived_at_vet}</td>
+                                <td className="py-2.5 px-3">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                      u.motivo === 'eliminado'
+                                        ? 'bg-rose-950 text-rose-300 border border-rose-800'
+                                        : 'bg-amber-950 text-amber-300 border border-amber-800'
+                                    }`}
+                                  >
+                                    {u.motivo}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <div className="font-bold text-white">{u.nombre_completo}</div>
+                                  <div className="text-[11px] text-slate-400">
+                                    {u.email} · {u.cedula}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 text-slate-300">
+                                  {u.rol} / {u.sub_rol} · <span className="text-slate-400">{u.turno}</span>
+                                </td>
+                                <td className="py-2.5 px-3 text-center font-mono font-bold text-sky-300">
+                                  {u.attendance_count}
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                ) : archivedAttendance.filter((a) => {
+                    const q = archiveSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return `${a.nombre_completo || ''} ${a.archived_user_email || ''} ${a.tipo || ''} ${a.archived_reason || ''}`
+                      .toLowerCase()
+                      .includes(q);
+                  }).length === 0 ? (
+                  <div className="py-12 text-center text-slate-500 text-xs">
+                    No hay marcaciones de asistencia archivadas.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-2xl border border-slate-800">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-950 text-slate-400 text-[10px] uppercase">
+                          <th className="py-3 px-3">Fecha y Hora (VET)</th>
+                          <th className="py-3 px-3">Colaborador</th>
+                          <th className="py-3 px-3">Tipo</th>
+                          <th className="py-3 px-3">Estado</th>
+                          <th className="py-3 px-3">Motivo Archivo</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {archivedAttendance
+                          .filter((a) => {
+                            const q = archiveSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return `${a.nombre_completo || ''} ${a.archived_user_email || ''} ${a.tipo || ''} ${a.archived_reason || ''}`
+                              .toLowerCase()
+                              .includes(q);
+                          })
+                          .map((a) => (
+                            <tr key={a.id} className="hover:bg-slate-800/30">
+                              <td className="py-2.5 px-3 font-mono text-[11px] text-slate-300">{a.timestamp_vet}</td>
+                              <td className="py-2.5 px-3">
+                                <div className="font-bold text-white">{a.nombre_completo}</div>
+                                <div className="text-[11px] text-slate-400">{a.archived_user_email || a.id_usuario}</div>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    String(a.tipo || '').toLowerCase() === 'entrada'
+                                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                      : 'bg-rose-950 text-rose-300 border border-rose-800'
+                                  }`}
+                                >
+                                  {a.tipo}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-300">{a.estado}</td>
+                              <td className="py-2.5 px-3">
+                                <span className="text-[10px] font-mono uppercase text-amber-300">
+                                  {a.archived_reason} ({a.archived_at_vet})
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           </div>

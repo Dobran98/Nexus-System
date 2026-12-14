@@ -155,6 +155,7 @@ export async function GET(req: NextRequest) {
       users: userList,
       stats,
       isSuperAdmin: authStatus.isSuperAdmin,
+      isFundadorDev: authStatus.rbac.isFundadorDev,
     });
   } catch (err: any) {
     console.error('GET /api/admin/users error:', err);
