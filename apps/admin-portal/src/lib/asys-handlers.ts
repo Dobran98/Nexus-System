@@ -249,23 +249,30 @@ async function fetchUsersList(db: any, isSuperAdminCaller: boolean) {
   }
 
   // Paridad estricta 1:1 con Gestión de Usuarios de Nexus (public.profiles):
-  // Ningún usuario eliminado o suspendido en Nexus puede aparecer en nómina ni asistencia.
+  // - Excluir siempre inactivos y filas legacy sin UUID de Nexus.
+  // - Si `profiles` viene completo (service_role o rol administrativo), validar además
+  //   que el perfil exista y siga activo. Si viene parcial por RLS de operador, solo
+  //   excluir explícitamente si `is_active === false` para nunca vaciar el directorio.
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const profilesMap = new Map<string, any>();
   if (Array.isArray(profiles)) {
     for (const p of profiles) {
       if (p?.id) profilesMap.set(String(p.id).toLowerCase(), p);
     }
   }
+  const hasFullProfilesDirectory = profilesMap.size > 1;
 
   const filtered = users.filter((u: any) => {
     if (!isSuperAdminCaller && isSuperAdminRow(u)) return false;
     if (String(u.estado || 'Activo').toLowerCase() === 'inactivo') return false;
-    if (profilesMap.size > 0) {
-      const uidKey = String(u.user_id || '').trim().toLowerCase();
-      const matchedProfile = uidKey ? profilesMap.get(uidKey) : null;
-      if (!matchedProfile || matchedProfile.is_active === false) {
-        return false;
-      }
+    const uidKey = String(u.user_id || '').trim().toLowerCase();
+    if (!UUID_RE.test(uidKey)) return false;
+    const matchedProfile = profilesMap.get(uidKey);
+    if (matchedProfile && matchedProfile.is_active === false) {
+      return false;
+    }
+    if (hasFullProfilesDirectory && !matchedProfile) {
+      return false;
     }
     return true;
   });
@@ -285,11 +292,11 @@ async function resolveUserIdentifiers(db: any, rawUid: string): Promise<string[]
   if (!clean) return [];
   const ids = new Set<string>([clean]);
   try {
-    const safe = clean.replace(/["\\]/g, '');
+    const safe = clean.replace(/[",()\\]/g, '');
     const { data: rows } = await db
       .from('usuarios')
       .select('user_id, id_user, usuario, email')
-      .or(`user_id.eq."${safe}",id_user.eq."${safe}",usuario.eq."${safe}",email.eq."${safe}"`)
+      .or(`user_id.eq.${safe},id_user.eq.${safe},usuario.eq.${safe},email.eq.${safe}`)
       .limit(5);
     (rows || []).forEach((r: any) => {
       if (r.user_id) ids.add(String(r.user_id).trim());
@@ -319,7 +326,10 @@ async function fetchAttendanceList(db: any, userIdOrAdmin = 'admin', startDateSt
     }
   }
   if (startDateStr && endDateStr) {
-    query = query.gte('timestamp', vetDayStartIso(startDateStr)).lte('timestamp', vetDayEndIso(endDateStr));
+    query = query
+      .gte('timestamp', vetDayStartIso(startDateStr))
+      .lte('timestamp', vetDayEndIso(endDateStr))
+      .limit(5000);
   } else {
     query = query.limit(500);
   }

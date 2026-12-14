@@ -2016,11 +2016,27 @@ document.addEventListener("DOMContentLoaded", function() {
         if (settings.nTable.id !== 'adminAttendanceTable') return true;
         const minStr = $('#filter-start-date').val();
         const maxStr = $('#filter-end-date').val(); 
-        if (minStr === "" && maxStr === "") return true;
-        const dateStr = data[0].substring(0, 10);
-        return (minStr === "" && dateStr <= maxStr) || 
-               (minStr <= dateStr && maxStr === "") || 
-               (minStr <= dateStr && dateStr <= maxStr);
+        if (!minStr && !maxStr) return true;
+        let dateStr = '';
+        try {
+            const rowObj = settings.aoData && settings.aoData[dataIndex] ? settings.aoData[dataIndex]._aData : null;
+            if (rowObj && rowObj.timestampIso) {
+                const dt = new Date(rowObj.timestampIso);
+                if (!isNaN(dt.getTime())) {
+                    dateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas', year: 'numeric', month: '2-digit', day: '2-digit' }).format(dt);
+                }
+            }
+        } catch (e) {}
+        if (!dateStr) {
+            const raw = String(data[0] || '').trim();
+            const dmy = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+            if (dmy) {
+                dateStr = dmy[3] + '-' + dmy[2].padStart(2, '0') + '-' + dmy[1].padStart(2, '0');
+            } else {
+                dateStr = raw.substring(0, 10);
+            }
+        }
+        return (!minStr || dateStr >= minStr) && (!maxStr || dateStr <= maxStr);
     });
     
     // ===============================================
@@ -3686,7 +3702,7 @@ document.addEventListener("DOMContentLoaded", function() {
             adminTable.clear().draw(); 
         } 
         
-        if (cachedAdminData && cachedAdminData.attendance) {
+        if (!startDate && !endDate && cachedAdminData && cachedAdminData.attendance) {
             if (adminTable) {
                 adminTable.clear().rows.add(cachedAdminData.attendance).draw();
             }
