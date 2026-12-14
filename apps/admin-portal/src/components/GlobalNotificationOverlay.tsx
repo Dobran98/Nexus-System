@@ -12,6 +12,9 @@ import {
   Volume2,
   Sparkles,
   ShieldAlert,
+  CalendarRange,
+  MapPin,
+  Clock,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -103,7 +106,144 @@ export function GlobalNotificationOverlay() {
       {/* ── 1. MODAL DE AVISO URGENTE (INTERRUPCIÓN TOTAL EN CUALQUIER VISTA) ── */}
       {activeUrgentModal && (
         <ModalPortal>
-          <div className="fixed inset-0 z-[99999] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-300 overflow-y-auto">
+          <div className="fixed inset-0 z-[99999] bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-300 overflow-y-auto">
+            {activeUrgentModal.metadata?.weeklySchedule ? (
+              (() => {
+                const meta = activeUrgentModal.metadata || {};
+                const code = String(meta.sede_codigo || '').toUpperCase();
+                const isVP = code === 'VICEPRESIDENCIA';
+                const isEseq = code === 'ESEQUIBO';
+                const theme = isVP
+                  ? {
+                      border: 'border-violet-400/90 ring-violet-500/30',
+                      headerBg: 'from-violet-600 via-indigo-600 to-purple-700',
+                      badge: 'bg-violet-950/90 text-violet-200 border-violet-400/50',
+                      timeAccent: 'text-violet-300',
+                      btn: 'from-violet-500 to-indigo-500 hover:from-violet-400 hover:to-indigo-400 text-white shadow-violet-900/50',
+                      emoji: '🏛️',
+                    }
+                  : isEseq
+                    ? {
+                        border: 'border-sky-400/90 ring-sky-500/30',
+                        headerBg: 'from-sky-500 via-blue-600 to-cyan-600',
+                        badge: 'bg-sky-950/90 text-sky-200 border-sky-400/50',
+                        timeAccent: 'text-sky-300',
+                        btn: 'from-sky-500 to-cyan-500 hover:from-sky-400 hover:to-cyan-400 text-slate-950 shadow-sky-900/50',
+                        emoji: '🏢',
+                      }
+                    : {
+                        border: 'border-emerald-400/90 ring-emerald-500/30',
+                        headerBg: 'from-emerald-500 via-teal-600 to-green-600',
+                        badge: 'bg-emerald-950/90 text-emerald-200 border-emerald-400/50',
+                        timeAccent: 'text-emerald-300',
+                        btn: 'from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 shadow-emerald-900/50',
+                        emoji: '📍',
+                      };
+                const tolMin = Number(meta.tolerancia_min ?? 0);
+
+                return (
+                  <div
+                    className={`w-full max-w-xl bg-slate-900 border-2 ${theme.border} rounded-3xl shadow-2xl overflow-hidden ring-8 my-auto`}
+                  >
+                    {/* Banner superior de alto impacto visual */}
+                    <div className={`bg-gradient-to-r ${theme.headerBg} px-6 py-6 text-white relative`}>
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <span className={`inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider px-3 py-1 rounded-full border ${theme.badge}`}>
+                          <CalendarRange className="w-3.5 h-3.5" />
+                          PLANIFICACIÓN SEMANAL ASYS
+                        </span>
+                        {meta.semana_label && (
+                          <span className="text-xs font-bold bg-black/25 px-3 py-1 rounded-full">
+                            {meta.semana_label}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs uppercase tracking-widest text-white/80 font-semibold">
+                        Tu ubicación asignada esta semana es:
+                      </div>
+                      <h3 className="text-2xl sm:text-3xl font-black tracking-tight mt-1 flex items-center gap-2.5">
+                        <span>{theme.emoji}</span>
+                        <span>{meta.sede_nombre || code || 'Sede Asignada'}</span>
+                      </h3>
+                    </div>
+
+                    {/* Bloques grandes de Horario Entrada / Salida */}
+                    <div className="p-6 space-y-5">
+                      <div className="grid grid-cols-2 gap-3.5">
+                        <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 text-center">
+                          <div className="text-[11px] font-mono uppercase text-slate-400 flex items-center justify-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-emerald-400" />
+                            Hora de Entrada
+                          </div>
+                          <div className={`text-2xl sm:text-3xl font-black mt-1.5 tabular-nums ${theme.timeAccent}`}>
+                            {meta.hora_entrada_12h || meta.hora_entrada || '09:00 a. m.'}
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-1">Hora oficial Venezuela (VET)</div>
+                        </div>
+                        <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 text-center">
+                          <div className="text-[11px] font-mono uppercase text-slate-400 flex items-center justify-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-amber-400" />
+                            Hora de Salida
+                          </div>
+                          <div className="text-2xl sm:text-3xl font-black mt-1.5 tabular-nums text-white">
+                            {meta.hora_salida_12h || meta.hora_salida || '04:00 p. m.'}
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-1">Salida antes requiere justificante</div>
+                        </div>
+                      </div>
+
+                      {/* Aviso de Tolerancia y Geocerca */}
+                      <div
+                        className={`p-3.5 rounded-2xl border flex items-center gap-3 text-xs ${
+                          tolMin === 0
+                            ? 'bg-rose-950/40 border-rose-700/60 text-rose-200'
+                            : 'bg-amber-950/40 border-amber-700/60 text-amber-200'
+                        }`}
+                      >
+                        <AlertTriangle className="w-5 h-5 shrink-0 text-amber-400" />
+                        <div>
+                          <div className="font-bold">
+                            {tolMin === 0
+                              ? 'Puntualidad estricta (0 min de tolerancia)'
+                              : `Tolerancia de entrada: ${tolMin} minutos`}
+                          </div>
+                          <div className="text-[11px] opacity-85 mt-0.5">
+                            Marca tu entrada al llegar a <b>{meta.sede_nombre || code}</b> en ASYS. El sistema valida tu geocerca GPS y tu horario asignado automáticamente.
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono">
+                        <span className="flex items-center gap-1">
+                          <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                          Módulo: <strong className="text-slate-200">ASYS</strong>
+                        </span>
+                        {meta.author_email && <span>Publicado por: {meta.author_email}</span>}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-end gap-3 pt-3 border-t border-slate-800">
+                        <Link
+                          href="/asys"
+                          onClick={handleConfirmUrgent}
+                          className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5"
+                        >
+                          <span>Ir a ASYS</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={handleConfirmUrgent}
+                          className={`px-6 py-3 rounded-xl bg-gradient-to-r ${theme.btn} font-black text-xs sm:text-sm shadow-xl transition-all cursor-pointer flex items-center gap-2`}
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          Confirmar mi Horario Semanal
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
             <div className="w-full max-w-lg bg-slate-900 border-2 border-amber-500/80 rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6 relative ring-4 ring-amber-500/20 my-auto">
             {/* Header del Aviso */}
             <div className="flex items-center gap-3.5 border-b border-slate-800 pb-4">
@@ -155,6 +295,7 @@ export function GlobalNotificationOverlay() {
               </button>
             </div>
           </div>
+            )}
         </div>
         </ModalPortal>
       )}

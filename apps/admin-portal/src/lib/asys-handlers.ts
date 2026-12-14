@@ -97,6 +97,29 @@ function formatMinutes12h(totalMinutes: number): string {
   return `${String(h12).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${suffix}`;
 }
 
+function haversineDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+function isAutoCloseRecord(tipo?: any, estado?: any): boolean {
+  const t = String(tipo || '').toLowerCase();
+  const e = String(estado || '').toLowerCase();
+  return (
+    t.includes('cierre autom') ||
+    t.includes('auto_close') ||
+    e.includes('sin salida - pendiente') ||
+    e.includes('sin salida (pend')
+  );
+}
+
 function hashSHA256(text: string): string {
   return crypto.createHash('sha256').update(String(text).trim()).digest('hex');
 }
@@ -448,11 +471,16 @@ function buildUserAliasLookup(users: any[]) {
   };
 }
 
-function computePairedHoursMillis(dayRecords: Array<{ tsMs: number; tipo: string }>): number {
+function computePairedHoursMillis(dayRecords: Array<{ tsMs: number; tipo: string; estado?: string }>): number {
   const sorted = [...dayRecords].sort((a, b) => a.tsMs - b.tsMs);
   let totalMs = 0;
   let openEntryMs: number | null = null;
   for (const rec of sorted) {
+    if (isAutoCloseRecord(rec.tipo, rec.estado)) {
+      // Un cierre automático nocturno cierra la sesión abierta sin inventar horas trabajadas
+      openEntryMs = null;
+      continue;
+    }
     const isEntrada = String(rec.tipo || '').toLowerCase() === 'entrada';
     if (isEntrada) {
       if (openEntryMs === null) openEntryMs = rec.tsMs;
@@ -469,28 +497,49 @@ function computePairedHoursMillis(dayRecords: Array<{ tsMs: number; tipo: string
 /**
  * Extrae horaEntrada y horaSalida reales de un día:
  * - Ignora cualquier Salida huérfana anterior a la primera Entrada del día (cierre de sesión vieja).
- * - Si el último registro del día es Entrada (operador todavía DENTRO / en turno),
- *   horaSalida queda vacía ("") para no reportar salidas falsas o accidentales previas.
+ * - Nunca muestra un "Cierre Automático" nocturno como hora real de salida.
+ * - Si el último registro real del día es Entrada (operador todavía DENTRO / en turno) o fue cerrado
+ *   por Cierre Automático sin salida, horaSalida queda vacía ("") para no reportar horas inventadas.
  */
 function extractDailyEntryExit(
-  recs: Array<{ tipo: string; timeStr: string; tsMs: number }>
-): { horaEntrada: string; horaSalida: string; isStillInside: boolean; pairedMs: number; entries: string[]; exits: string[] } {
+  recs: Array<{ tipo: string; timeStr: string; tsMs: number; estado?: string }>
+): {
+  horaEntrada: string;
+  horaSalida: string;
+  isStillInside: boolean;
+  autoClosedNoExit: boolean;
+  pairedMs: number;
+  entries: string[];
+  exits: string[];
+} {
   const sorted = [...recs].sort((a, b) => a.tsMs - b.tsMs);
   const firstEntryIdx = sorted.findIndex((r) => String(r.tipo || '').toLowerCase() === 'entrada');
   if (firstEntryIdx === -1) {
-    return { horaEntrada: '', horaSalida: '', isStillInside: false, pairedMs: 0, entries: [], exits: [] };
+    return {
+      horaEntrada: '',
+      horaSalida: '',
+      isStillInside: false,
+      autoClosedNoExit: false,
+      pairedMs: 0,
+      entries: [],
+      exits: [],
+    };
   }
   const relevant = sorted.slice(firstEntryIdx);
   const horaEntrada = relevant[0].timeStr;
   const lastRec = relevant[relevant.length - 1];
-  const isStillInside = String(lastRec.tipo || '').toLowerCase() === 'entrada';
-  const horaSalida = isStillInside ? '' : lastRec.timeStr;
-  const entries = relevant.filter((r) => String(r.tipo || '').toLowerCase() === 'entrada').map((r) => r.timeStr);
-  const exits = isStillInside
-    ? []
-    : relevant.filter((r) => String(r.tipo || '').toLowerCase() !== 'entrada').map((r) => r.timeStr);
+  const autoClosedNoExit = isAutoCloseRecord(lastRec.tipo, lastRec.estado);
+  const realRecords = relevant.filter((r) => !isAutoCloseRecord(r.tipo, r.estado));
+  const lastReal = realRecords[realRecords.length - 1];
+  const isStillInside = !autoClosedNoExit && Boolean(lastReal) && String(lastReal.tipo || '').toLowerCase() === 'entrada';
+  const horaSalida = isStillInside || autoClosedNoExit ? '' : (lastReal?.timeStr || '');
+  const entries = realRecords.filter((r) => String(r.tipo || '').toLowerCase() === 'entrada').map((r) => r.timeStr);
+  const exits =
+    isStillInside || autoClosedNoExit
+      ? []
+      : realRecords.filter((r) => String(r.tipo || '').toLowerCase() !== 'entrada').map((r) => r.timeStr);
   const pairedMs = computePairedHoursMillis(relevant);
-  return { horaEntrada, horaSalida, isStillInside, pairedMs, entries, exits };
+  return { horaEntrada, horaSalida, isStillInside, autoClosedNoExit, pairedMs, entries, exits };
 }
 
 async function computeHoursReport(db: any, startDate?: string, endDate?: string, areaFilter?: string[]) {
@@ -532,15 +581,19 @@ async function computeHoursReport(db: any, startDate?: string, endDate?: string,
         name: matched?.name || r.nombre_completo || uid,
         institucion: matched?.institucion || r.institucion || 'Sede Central',
         turno: matched?.turno || r.turno || 'Mañana',
-        byDay: {} as Record<string, Array<{ tsMs: number; tipo: string }>>,
+        retardosCount: 0,
+        byDay: {} as Record<string, Array<{ tsMs: number; tipo: string; estado?: string }>>,
       };
+    }
+    if (String(r.tipo || '').toLowerCase() === 'entrada' && String(r.estado || '').toLowerCase().includes('retardo')) {
+      userMap[uid].retardosCount++;
     }
     const rawTs = r.timestamp || r.created_at;
     const ymd = rawTs ? getVenezuelaDateYmd(rawTs) : '';
     const tsMs = rawTs ? new Date(rawTs).getTime() : NaN;
     if (ymd && !Number.isNaN(tsMs)) {
       if (!userMap[uid].byDay[ymd]) userMap[uid].byDay[ymd] = [];
-      userMap[uid].byDay[ymd].push({ tsMs, tipo: r.tipo || 'Entrada' });
+      userMap[uid].byDay[ymd].push({ tsMs, tipo: r.tipo || 'Entrada', estado: r.estado || '' });
     }
   });
 
@@ -560,6 +613,7 @@ async function computeHoursReport(db: any, startDate?: string, endDate?: string,
       turno: u.turno,
       daysWorked,
       absentDaysCount,
+      retardosCount: u.retardosCount || 0,
       totalHours,
       areas: areaFilter || ['Todas'],
     };
@@ -737,9 +791,13 @@ async function computeCompleteAttendanceReport(
         if (daily.horaEntrada) {
           horaEntrada = daily.horaEntrada;
           horaSalida = daily.horaSalida;
-          status = daily.isStillInside ? 'Presente (En turno)' : 'Presente';
+          status = daily.autoClosedNoExit
+            ? 'Sin Salida (Pend. Reg.)'
+            : daily.isStillInside
+              ? 'Presente (En turno)'
+              : 'Presente';
           const extraNotes = recs
-            .map((r) => (r.estado && r.estado !== 'Correcto' ? r.estado : r.notas))
+            .map((r) => (r.estado && r.estado !== 'Correcto' ? `${r.estado}${r.notas ? ': ' + r.notas : ''}` : r.notas))
             .filter(Boolean);
           if (extraNotes.length > 0) {
             comentarios = Array.from(new Set(extraNotes)).join(' | ');
@@ -936,7 +994,7 @@ async function computeComprehensiveReport(
     }
     const item = statsByName[r.name];
     item.diasLaborables++;
-    if (String(r.status || '').startsWith('Presente')) item.diasPresente++;
+    if (String(r.status || '').startsWith('Presente') || String(r.status || '').startsWith('Sin Salida')) item.diasPresente++;
     else if (r.status === 'Ausente') {
       item.diasAusente++;
       item.fechasAusencia.push(r.date);
@@ -1078,7 +1136,23 @@ async function computeComprehensiveReport(
       resumen: { totalDiasAusentes, operadoresConAusencias },
       detalle: inasDetalle,
     },
-    llegadasTarde: { resumen: { totalIncidencias: 0 }, detalle: [] },
+    llegadasTarde: (() => {
+      const tardyRows = (rawAtt || [])
+        .filter((r: any) => {
+          const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
+          if (!matched || String(matched.estado || 'Activo').toLowerCase() === 'inactivo') return false;
+          if (isLeadershipOrAdminRow(matched)) return false;
+          return String(r.tipo || '').toLowerCase() === 'entrada' && String(r.estado || '').toLowerCase().includes('retardo');
+        })
+        .map((r: any) => ({
+          fecha: formatDateYmd(r.timestamp || r.created_at),
+          hora: formatVenezuelaTime(r.timestamp || r.created_at),
+          nombre: r.nombre_completo || r.id_usuario || 'Operador',
+          sede: r.institucion || 'Sede Central',
+          detalle: r.notas || r.estado || 'Retardo',
+        }));
+      return { resumen: { totalIncidencias: tardyRows.length }, detalle: tardyRows };
+    })(),
     permisos: {
       resumen: { total: totalPermisos },
       detalleMensual: Object.values(permMensualMap).map((pm) => ({
@@ -1724,24 +1798,136 @@ export async function handleAsysAction(
 
       const turno = resolvedTurno || 'Diurno';
       const institucion = resolvedInstitucion || 'Sede Central';
-      let notasToSave: string | null = earlyExitReason || null;
+      let computedDistance = Number(dist) || 0;
+      let justificacionEstado: string | null = null;
+      const noteParts: string[] = [];
+      if (earlyExitReason && tipo.toLowerCase() !== 'salida') {
+        noteParts.push(earlyExitReason);
+      }
+
+      // Cargar configuración de horarios y la sede asignada (GPS + tolerancia de retardo)
+      const cfgMap: Record<string, string> = {};
+      let activeSedeRow: {
+        codigo: string;
+        nombre: string;
+        hora_entrada: string;
+        hora_salida: string;
+        tolerancia_min: number | null;
+        gps_latitud: number | null;
+        gps_longitud: number | null;
+        gps_radio_metros: number | null;
+      } | null = null;
+
+      try {
+        const defaultSedeCode =
+          weeklyAssign?.sede_codigo ||
+          (normalizeShiftLabel(turno) === 'mixto' ? 'VICEPRESIDENCIA' : 'ESEQUIBO');
+        const [{ data: cfgRows }, { data: sedeRow }] = await Promise.all([
+          db.from('config_horarios').select('clave, valor'),
+          db
+            .from('asys_sedes_horarios')
+            .select('codigo, nombre, hora_entrada, hora_salida, tolerancia_min, gps_latitud, gps_longitud, gps_radio_metros')
+            .eq('codigo', defaultSedeCode)
+            .maybeSingle(),
+        ]);
+        (cfgRows || []).forEach((c: any) => {
+          if (c?.clave) cfgMap[String(c.clave).toUpperCase()] = String(c.valor || '');
+        });
+        if (sedeRow) activeSedeRow = sedeRow;
+      } catch { }
+
+      const scheduleContextLabel = weeklyAssign
+        ? `${weeklyAssign.sede_codigo} (${weeklyAssign.hora_entrada}-${weeklyAssign.hora_salida})`
+        : activeSedeRow
+          ? `${activeSedeRow.nombre} (${activeSedeRow.hora_entrada}-${activeSedeRow.hora_salida})`
+          : `Turno ${turno}`;
+
+      // Validación de geocerca GPS por sede asignada (Esequibo / Vicepresidencia / Área)
+      let isOutOfRange = false;
+      if (!isManualAction && lat !== null && lng !== null && !Number.isNaN(Number(lat)) && !Number.isNaN(Number(lng))) {
+        const targetLat =
+          activeSedeRow?.gps_latitud !== null && activeSedeRow?.gps_latitud !== undefined
+            ? Number(activeSedeRow.gps_latitud)
+            : Number(cfgMap.GPS_LATITUD ?? 10.507816);
+        const targetLng =
+          activeSedeRow?.gps_longitud !== null && activeSedeRow?.gps_longitud !== undefined
+            ? Number(activeSedeRow.gps_longitud)
+            : Number(cfgMap.GPS_LONGITUD ?? -66.9135998);
+        const targetRadius =
+          activeSedeRow?.gps_radio_metros !== null && activeSedeRow?.gps_radio_metros !== undefined
+            ? Number(activeSedeRow.gps_radio_metros)
+            : Number(cfgMap.GPS_RADIO_METROS ?? 2000);
+
+        if (Number.isFinite(targetLat) && Number.isFinite(targetLng) && targetRadius > 0) {
+          computedDistance = Math.round(
+            haversineDistanceMeters(Number(lat), Number(lng), targetLat, targetLng)
+          );
+          if (computedDistance > targetRadius) {
+            isOutOfRange = true;
+            noteParts.push(
+              `Fuera de geocerca ${activeSedeRow?.nombre || institucion} (${computedDistance}m > ${targetRadius}m)`
+            );
+          }
+        }
+      }
+
+      // Detección automática de Retardo en Entrada según sede asignada + tolerancia configurable (actual: 0 min)
+      let isLate = false;
+      let minutesLate = 0;
+      if (!isManualAction && tipo.toLowerCase() === 'entrada') {
+        try {
+          const shiftNorm = normalizeShiftLabel(turno);
+          let scheduledEntryMinutes: number;
+          if (weeklyAssign?.hora_entrada) {
+            scheduledEntryMinutes = parseHhMmToMinutes(weeklyAssign.hora_entrada, 9 * 60);
+          } else if (activeSedeRow?.hora_entrada) {
+            scheduledEntryMinutes = parseHhMmToMinutes(activeSedeRow.hora_entrada, 9 * 60);
+          } else if (shiftNorm === 'tarde') {
+            scheduledEntryMinutes = parseHhMmToMinutes(cfgMap.HORA_ENTRADA_TARDE, 13 * 60);
+          } else if (shiftNorm === 'mixto') {
+            scheduledEntryMinutes = parseHhMmToMinutes(cfgMap.HORA_ENTRADA_MIXTO, 8 * 60);
+          } else {
+            scheduledEntryMinutes = parseHhMmToMinutes(cfgMap.HORA_ENTRADA_MANANA, 9 * 60);
+          }
+
+          const rawTol =
+            activeSedeRow?.tolerancia_min !== null && activeSedeRow?.tolerancia_min !== undefined
+              ? Number(activeSedeRow.tolerancia_min)
+              : Number(cfgMap.TOLERANCIA_RETARDO_MIN ?? 0);
+          const toleranciaMin = Number.isFinite(rawTol) && rawTol >= 0 ? rawTol : 0;
+
+          const nowVetMinutes = getVenezuelaNowMinutes(nowIso);
+          if (nowVetMinutes > scheduledEntryMinutes + toleranciaMin) {
+            isLate = true;
+            minutesLate = nowVetMinutes - scheduledEntryMinutes;
+            noteParts.push(
+              `Retardo de ${minutesLate} min (Oficial ${formatMinutes12h(scheduledEntryMinutes)} · Tol. ${toleranciaMin} min · ${scheduleContextLabel})`
+            );
+          }
+        } catch (lateErr) {
+          console.warn('Advertencia validando retardo de entrada:', lateErr);
+        }
+      }
+
+      if (!isManualAction && tipo.toLowerCase() === 'entrada') {
+        if (isOutOfRange && isLate) {
+          estado = 'Fuera de Rango · Retardo';
+        } else if (isOutOfRange) {
+          estado = 'Fuera de Rango';
+        } else if (isLate) {
+          estado = 'Retardo';
+        }
+      }
 
       // Validación obligatoria de justificante si el operador marca Salida antes de su hora oficial (hora Venezuela)
       if (!isManualAction && tipo.toLowerCase() === 'salida') {
         try {
           let scheduledExitMinutes: number;
-          let scheduleContextLabel = `Turno ${turno}`;
-
           if (weeklyAssign?.hora_salida) {
             scheduledExitMinutes = parseHhMmToMinutes(weeklyAssign.hora_salida, 16 * 60);
-            scheduleContextLabel = `${weeklyAssign.sede_codigo} (${weeklyAssign.hora_entrada}-${weeklyAssign.hora_salida})`;
+          } else if (activeSedeRow?.hora_salida) {
+            scheduledExitMinutes = parseHhMmToMinutes(activeSedeRow.hora_salida, 16 * 60);
           } else {
-            const { data: cfgRows } = await db.from('config_horarios').select('clave, valor');
-            const cfgMap: Record<string, string> = {};
-            (cfgRows || []).forEach((c: any) => {
-              if (c?.clave) cfgMap[String(c.clave).toUpperCase()] = String(c.valor || '');
-            });
-
             const shiftNorm = normalizeShiftLabel(turno);
             // Horarios oficiales de salida (VET): Esequibo/Diurno = 4:00 PM (16:00), Vicepresidencia/Completo = 6:00 PM (18:00)
             scheduledExitMinutes = parseHhMmToMinutes(cfgMap.HORA_SALIDA_MANANA, 16 * 60);
@@ -1768,14 +1954,22 @@ export async function handleAsysAction(
               };
             }
             estado = 'Salida Anticipada';
-            notasToSave = `Salida anticipada (${minutesEarly} min antes · ${scheduleContextLabel}): ${earlyExitReason}`;
+            justificacionEstado = 'Pendiente';
+            noteParts.unshift(`Salida anticipada (${minutesEarly} min antes · ${scheduleContextLabel}): ${earlyExitReason}`);
+          } else if (isOutOfRange) {
+            estado = 'Fuera de Rango';
+            if (earlyExitReason) noteParts.unshift(earlyExitReason);
+          } else if (earlyExitReason) {
+            noteParts.unshift(earlyExitReason);
           }
         } catch (cfgErr) {
           console.warn('Advertencia validando horario de salida anticipada:', cfgErr);
         }
       }
 
-      const { error: insErr } = await db.from('asistencias').insert({
+      const notasToSave: string | null = noteParts.length > 0 ? noteParts.join(' | ') : null;
+
+      const insertPayload: Record<string, any> = {
         id_usuario: uid,
         nombre_completo: name,
         turno,
@@ -1785,20 +1979,32 @@ export async function handleAsysAction(
         longitud: lng,
         estado,
         notas: notasToSave,
-        distancia: dist,
+        distancia: computedDistance,
         dispositivo_id: devId,
         timestamp: nowIso,
-      });
+      };
+      if (justificacionEstado) {
+        insertPayload.justificacion_estado = justificacionEstado;
+      }
+
+      const { error: insErr } = await db.from('asistencias').insert(insertPayload);
 
       if (insErr) {
         return { success: false, message: 'Error al registrar asistencia: ' + insErr.message };
       }
       return {
         success: true,
+        status: estado,
+        distance: computedDistance,
+        minutesLate: isLate ? minutesLate : 0,
         message:
           estado === 'Salida Anticipada'
-            ? `Salida anticipada registrada con justificante a las ${formatVenezuelaTime(nowIso)}`
-            : `Asistencia de ${tipo} registrada exitosamente a las ${formatVenezuelaTime(nowIso)}`,
+            ? `Salida anticipada registrada con justificante (pendiente de revisión) a las ${formatVenezuelaTime(nowIso)}`
+            : isLate
+              ? `Entrada registrada con Retardo (${minutesLate} min) a las ${formatVenezuelaTime(nowIso)}`
+              : isOutOfRange
+                ? `Asistencia de ${tipo} registrada Fuera de Rango (${computedDistance} m) a las ${formatVenezuelaTime(nowIso)}`
+                : `Asistencia de ${tipo} registrada exitosamente a las ${formatVenezuelaTime(nowIso)}`,
       };
     }
 
@@ -2336,18 +2542,39 @@ export async function handleAsysAction(
       let lat = 10.507816;
       let lng = -66.9135998;
       let radius = 2000;
+      const allowedCoordinates: Array<{ code?: string; name?: string; lat: number; lng: number; radius: number }> = [];
       try {
-        const { data: cfg } = await db.from('config_horarios').select('clave, valor');
+        const [{ data: cfg }, { data: sedes }] = await Promise.all([
+          db.from('config_horarios').select('clave, valor'),
+          db
+            .from('asys_sedes_horarios')
+            .select('codigo, nombre, gps_latitud, gps_longitud, gps_radio_metros')
+            .eq('activo', true),
+        ]);
         for (const row of cfg || []) {
           if (row.clave === 'GPS_LATITUD' && !isNaN(Number(row.valor))) lat = Number(row.valor);
           if (row.clave === 'GPS_LONGITUD' && !isNaN(Number(row.valor))) lng = Number(row.valor);
           if (row.clave === 'GPS_RADIO_METROS' && !isNaN(Number(row.valor))) radius = Number(row.valor);
         }
+        for (const s of sedes || []) {
+          if (s.gps_latitud !== null && s.gps_longitud !== null) {
+            allowedCoordinates.push({
+              code: s.codigo,
+              name: s.nombre,
+              lat: Number(s.gps_latitud),
+              lng: Number(s.gps_longitud),
+              radius: Number(s.gps_radio_metros ?? radius),
+            });
+          }
+        }
       } catch { }
+      if (allowedCoordinates.length === 0) {
+        allowedCoordinates.push({ code: 'CENTRAL', name: 'Sede Central', lat, lng, radius });
+      }
       return {
         companyName: 'MINVH / CONSTRUCTORA DEL ALBA BOLIVARIANA C.A.',
         maxDistanceMeters: radius,
-        allowedCoordinates: [{ lat, lng, radius }],
+        allowedCoordinates,
       };
     }
 

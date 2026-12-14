@@ -878,7 +878,17 @@ export default function UsersManagementPage() {
 
       const summaryMap: Record<
         string,
-        { name: string; institucion: string; turno: string; presentes: number; ausentes: number; enTurno: number; totalDias: number }
+        {
+          name: string;
+          institucion: string;
+          turno: string;
+          presentes: number;
+          ausentes: number;
+          retardos: number;
+          sinSalida: number;
+          enTurno: number;
+          totalDias: number;
+        }
       > = {};
       reportRows.forEach((r: any) => {
         const key = String(r.name || 'Operador');
@@ -889,13 +899,22 @@ export default function UsersManagementPage() {
             turno: r.turno || 'Mañana',
             presentes: 0,
             ausentes: 0,
+            retardos: 0,
+            sinSalida: 0,
             enTurno: 0,
             totalDias: 0,
           };
         }
         summaryMap[key].totalDias++;
         const st = String(r.status || '');
-        if (st.startsWith('Presente')) {
+        const com = String(r.comentarios || '').toLowerCase();
+        if (com.includes('retardo')) {
+          summaryMap[key].retardos++;
+        }
+        if (st.startsWith('Sin Salida')) {
+          summaryMap[key].presentes++;
+          summaryMap[key].sinSalida++;
+        } else if (st.startsWith('Presente')) {
           summaryMap[key].presentes++;
           if (st.includes('En turno') || (r.horaEntrada && !r.horaSalida)) {
             summaryMap[key].enTurno++;
@@ -913,6 +932,8 @@ export default function UsersManagementPage() {
           turno: s.turno,
           presentes: s.presentes,
           ausentes: s.ausentes,
+          retardos: s.retardos,
+          sinSalida: s.sinSalida,
           enTurno: s.enTurno,
           pct: s.totalDias > 0 ? `${Math.round((s.presentes / s.totalDias) * 100)}%` : '0%',
         }));
@@ -928,8 +949,8 @@ export default function UsersManagementPage() {
             { key: 'turno', header: 'Turno', width: 14 },
             { key: 'horaEntrada', header: 'Hora Entrada (VET)', width: 18 },
             { key: 'horaSalida', header: 'Hora Salida (VET)', width: 18 },
-            { key: 'status', header: 'Estado', width: 20 },
-            { key: 'comentarios', header: 'Comentarios', width: 28 },
+            { key: 'status', header: 'Estado', width: 22 },
+            { key: 'comentarios', header: 'Comentarios / Incidencias', width: 34 },
           ],
           rows: reportRows,
         },
@@ -941,7 +962,9 @@ export default function UsersManagementPage() {
             { key: 'turno', header: 'Turno', width: 14 },
             { key: 'presentes', header: 'Días Presente', width: 15 },
             { key: 'ausentes', header: 'Días Ausente', width: 15 },
-            { key: 'enTurno', header: 'En Turno (Sin Salida)', width: 20 },
+            { key: 'retardos', header: 'Retardos', width: 12 },
+            { key: 'sinSalida', header: 'Sin Salida (Pend. Reg.)', width: 22 },
+            { key: 'enTurno', header: 'En Turno Hoy', width: 15 },
             { key: 'pct', header: '% Asistencia', width: 15 },
           ],
           rows: summaryRows,

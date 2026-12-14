@@ -2,11 +2,17 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   CalendarRange,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Crosshair,
   Download,
+  FileWarning,
+  MapPin,
+  Moon,
   RefreshCw,
   Save,
   Search,
@@ -17,6 +23,7 @@ import {
   Trash2,
   Users,
   X,
+  XCircle,
 } from 'lucide-react';
 import { downloadXlsxWorkbook } from '@/lib/excelExport';
 
@@ -27,7 +34,27 @@ interface SedeHorario {
   hora_entrada: string;
   hora_salida: string;
   tolerancia_min: number;
+  gps_latitud: number | null;
+  gps_longitud: number | null;
+  gps_radio_metros: number | null;
   color: string;
+}
+
+interface JustificationItem {
+  id: number;
+  timestamp: string;
+  fechaVet: string;
+  userId: string;
+  nombre: string;
+  institucion: string;
+  turno: string;
+  tipo: string;
+  estado: string;
+  notas: string;
+  justificacion_estado: string;
+  justificacion_revisada_por: string;
+  justificacion_revisada_at: string;
+  justificacion_observacion: string;
 }
 
 interface StaffItem {
@@ -83,7 +110,7 @@ function formatShortDate(ymd: string): string {
 
 export function AsysWeeklyScheduleButton() {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'distribucion' | 'horarios'>('distribucion');
+  const [tab, setTab] = useState<'distribucion' | 'horarios' | 'justificantes'>('distribucion');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -92,20 +119,35 @@ export function AsysWeeklyScheduleButton() {
   const [weekFriday, setWeekFriday] = useState('');
   const [isCurrentWeek, setIsCurrentWeek] = useState(true);
   const [syncToActiveWeek, setSyncToActiveWeek] = useState(true);
+  const [notifyUsers, setNotifyUsers] = useState(true);
 
   const [sedes, setSedes] = useState<SedeHorario[]>([]);
   const [areas, setAreas] = useState<Array<{ id_area: string; nombre_area: string }>>([]);
   const [drafts, setDrafts] = useState<DraftRow[]>([]);
+  const [justifications, setJustifications] = useState<JustificationItem[]>([]);
+  const [pendingJustCount, setPendingJustCount] = useState(0);
 
   const [search, setSearch] = useState('');
   const [filterSede, setFilterSede] = useState('TODAS');
   const [autoEsequiboPct, setAutoEsequiboPct] = useState(50);
 
+  // Justificantes & cierre nocturno
+  const [justFilter, setJustFilter] = useState<'PENDIENTES' | 'TODAS' | 'JUSTIFICADA' | 'NO_JUSTIFICADA' | 'SIN_SALIDA'>('PENDIENTES');
+  const [justObsById, setJustObsById] = useState<Record<number, string>>({});
+  const [issueWarnById, setIssueWarnById] = useState<Record<number, boolean>>({});
+  const [reviewingId, setReviewingId] = useState<number | null>(null);
+  const [runningNightClose, setRunningNightClose] = useState(false);
+
   // Formulario de nuevo horario de área
   const [newAreaName, setNewAreaName] = useState('');
   const [newAreaIn, setNewAreaIn] = useState('08:30');
   const [newAreaOut, setNewAreaOut] = useState('17:00');
+  const [newAreaTol, setNewAreaTol] = useState(0);
+  const [newAreaLat, setNewAreaLat] = useState('10.507816');
+  const [newAreaLng, setNewAreaLng] = useState('-66.9135998');
+  const [newAreaRadio, setNewAreaRadio] = useState('2000');
   const [savingSede, setSavingSede] = useState<string | null>(null);
+  const [locatingTarget, setLocatingTarget] = useState<string | null>(null);
 
   const sedesMap = useMemo(() => {
     const m = new Map<string, SedeHorario>();
@@ -130,6 +172,8 @@ export function AsysWeeklyScheduleButton() {
       setSyncToActiveWeek(Boolean(data.isCurrentWeek));
       setSedes(data.sedes || []);
       setAreas(data.areas || []);
+      setJustifications(data.justifications || []);
+      setPendingJustCount(Number(data.pendingJustificationsCount) || 0);
 
       const rows: DraftRow[] = (data.staff || []).map((st: StaffItem) => ({
         userId: st.userId,
@@ -280,6 +324,7 @@ export function AsysWeeklyScheduleButton() {
           action: 'save_distribution',
           weekMonday,
           syncToActiveWeek,
+          notifyUsers,
           assignments: ready,
         }),
       });
@@ -332,10 +377,112 @@ export function AsysWeeklyScheduleButton() {
       tipo: 'area',
       hora_entrada: newAreaIn,
       hora_salida: newAreaOut,
-      tolerancia_min: 30,
+      tolerancia_min: Number.isFinite(Number(newAreaTol)) ? Number(newAreaTol) : 0,
+      gps_latitud: Number.isFinite(Number(newAreaLat)) ? Number(newAreaLat) : 10.507816,
+      gps_longitud: Number.isFinite(Number(newAreaLng)) ? Number(newAreaLng) : -66.9135998,
+      gps_radio_metros: Number.isFinite(Number(newAreaRadio)) ? Number(newAreaRadio) : 2000,
       color: '#10b981',
     });
     setNewAreaName('');
+  };
+
+  const captureCurrentGps = (target: 'NEW' | number) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setFeedback({ type: 'error', text: 'Tu navegador no soporta geolocalización GPS.' });
+      return;
+    }
+    setLocatingTarget(String(target));
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(7));
+        const lng = Number(pos.coords.longitude.toFixed(7));
+        if (target === 'NEW') {
+          setNewAreaLat(String(lat));
+          setNewAreaLng(String(lng));
+        } else {
+          setSedes((prev) =>
+            prev.map((it, i) => (i === target ? { ...it, gps_latitud: lat, gps_longitud: lng } : it))
+          );
+        }
+        setFeedback({
+          type: 'success',
+          text: `Coordenadas GPS capturadas (${lat}, ${lng} · precisión ±${Math.round(pos.coords.accuracy)}m). Recuerda pulsar "Guardar".`,
+        });
+        setLocatingTarget(null);
+      },
+      (err) => {
+        setFeedback({ type: 'error', text: `No se pudo obtener tu GPS actual: ${err.message}` });
+        setLocatingTarget(null);
+      },
+      { enableHighAccuracy: true, timeout: 12000 }
+    );
+  };
+
+  const handleReviewJustification = async (item: JustificationItem, decision: 'Justificada' | 'No Justificada') => {
+    setReviewingId(item.id);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/asys/weekly-schedule', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'review_justification',
+          attendanceId: item.id,
+          decision,
+          observacion: justObsById[item.id] ?? item.justificacion_observacion ?? '',
+          issueWarning: decision === 'No Justificada' && Boolean(issueWarnById[item.id]),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Error revisando justificante.');
+      setFeedback({ type: 'success', text: data.message });
+      await fetchWeek(weekMonday || undefined);
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: err?.message || 'Error al revisar justificante.' });
+    } finally {
+      setReviewingId(null);
+    }
+  };
+
+  const handleRunNightClose = async () => {
+    if (!confirm('¿Ejecutar ahora el Cierre Nocturno ASYS para sesiones abiertas de días anteriores (sin inventar hora de salida)?')) return;
+    setRunningNightClose(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/asys/cron/night-close', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lookbackDays: 14 }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Error ejecutando cierre nocturno.');
+      setFeedback({ type: 'success', text: data.message });
+      await fetchWeek(weekMonday || undefined);
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: err?.message || 'Error ejecutando cierre nocturno.' });
+    } finally {
+      setRunningNightClose(false);
+    }
+  };
+
+  const handleExportJustificationsExcel = () => {
+    downloadXlsxWorkbook(`Justificantes_y_Cierres_ASYS_${weekMonday || 'hoy'}.xlsx`, [
+      {
+        name: 'Salidas Anticipadas y Cierres',
+        columns: [
+          { key: 'fechaVet', header: 'Fecha / Hora (VET)', width: 22 },
+          { key: 'nombre', header: 'Colaborador', width: 28 },
+          { key: 'institucion', header: 'Sede', width: 26 },
+          { key: 'tipo', header: 'Tipo Registro', width: 18 },
+          { key: 'estado', header: 'Estado Marcaje', width: 28 },
+          { key: 'justificacion_estado', header: 'Estado Revisión', width: 18 },
+          { key: 'notas', header: 'Motivo / Justificante', width: 45 },
+          { key: 'justificacion_revisada_por', header: 'Revisado Por', width: 22 },
+          { key: 'justificacion_observacion', header: 'Observación Coord.', width: 32 },
+        ],
+        rows: justifications,
+      },
+    ]);
   };
 
   const handleDeleteAreaSchedule = async (codigo: string) => {
@@ -401,17 +548,29 @@ export function AsysWeeklyScheduleButton() {
     });
   }, [drafts, search, filterSede]);
 
+  const filteredJustifications = useMemo(() => {
+    return justifications.filter((j) => {
+      const isNoExit =
+        j.tipo.toLowerCase().includes('cierre autom') || j.estado.toLowerCase().includes('sin salida');
+      if (justFilter === 'SIN_SALIDA') return isNoExit;
+      if (justFilter === 'PENDIENTES') return !isNoExit && j.justificacion_estado === 'Pendiente';
+      if (justFilter === 'JUSTIFICADA') return !isNoExit && j.justificacion_estado === 'Justificada';
+      if (justFilter === 'NO_JUSTIFICADA') return !isNoExit && j.justificacion_estado === 'No Justificada';
+      return true;
+    });
+  }, [justifications, justFilter]);
+
   return (
     <>
       <button
         type="button"
         onClick={() => setOpen(true)}
         className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold text-sky-200 bg-sky-950/90 border border-sky-700/70 hover:bg-sky-900/80 hover:text-white transition-all shadow-sm"
-        title="Distribución semanal Esequibo (9am-4pm) y Vicepresidencia (8am-6pm)"
+        title="Gestión ASYS: Distribución Esequibo/VP, GPS por sede, Tolerancia y Justificantes"
       >
         <CalendarRange className="w-3.5 h-3.5 text-sky-400" />
-        <span className="hidden md:inline">Distribución Semanal (Esequibo / VP)</span>
-        <span className="md:hidden">Horarios</span>
+        <span className="hidden md:inline">Gestión ASYS (Sedes, GPS y Justificantes)</span>
+        <span className="md:hidden">Gestión ASYS</span>
       </button>
 
       {open && (
@@ -467,8 +626,25 @@ export function AsysWeeklyScheduleButton() {
                       : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                   }`}
                 >
-                  <Settings2 className="w-3.5 h-3.5" />
-                  Horarios por Sede y Área
+                  <MapPin className="w-3.5 h-3.5" />
+                  Horarios, Tolerancia y GPS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('justificantes')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                    tab === 'justificantes'
+                      ? 'bg-amber-600 text-white shadow'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  <FileWarning className="w-3.5 h-3.5" />
+                  Justificantes & Cierres
+                  {pendingJustCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-black">
+                      {pendingJustCount}
+                    </span>
+                  )}
                 </button>
               </div>
 
@@ -767,100 +943,167 @@ export function AsysWeeklyScheduleButton() {
                     </div>
                   </div>
                 </>
-              ) : (
-                /* TAB 2: AJUSTE DE HORARIOS POR SEDE Y ÁREA */
+              ) : tab === 'horarios' ? (
+                /* TAB 2: AJUSTE DE HORARIOS, TOLERANCIA Y PUNTO GPS POR SEDE Y ÁREA */
                 <div className="space-y-4">
                   <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
                     <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                      <Clock className="w-4 h-4 text-sky-400" />
-                      Horarios Oficiales por Sede y Área
+                      <MapPin className="w-4 h-4 text-sky-400" />
+                      Horarios, Tolerancia de Retardo y Geocerca GPS por Sede / Área
                     </h3>
                     <p className="text-xs text-slate-400">
-                      Edita los horarios base de <b>Esequibo</b> y <b>Vicepresidencia</b>, o crea horarios personalizados para cada Área. Al guardar, la validación de salida anticipada en ASYS usará automáticamente estos horarios.
+                      Configura la hora oficial de entrada/salida, la tolerancia de retardo (actualmente <b className="text-rose-300">0 min</b> = puntualidad estricta) y el <b>punto GPS + radio</b> para cada ubicación. ASYS validará automáticamente contra la sede asignada al colaborador.
                     </p>
-                    <div className="space-y-2.5">
+                    <div className="space-y-3">
                       {sedes.map((s, idx) => (
                         <div
                           key={s.codigo}
-                          className="p-3 rounded-xl bg-slate-900 border border-slate-800 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center"
+                          className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5"
                         >
-                          <div className="md:col-span-4">
-                            <div className="text-[10px] font-mono text-slate-400">
-                              {s.tipo === 'sede' ? 'SEDE OFICIAL' : 'ÁREA PERSONALIZADA'} · {s.codigo}
-                            </div>
-                            <input
-                              type="text"
-                              value={s.nombre}
-                              onChange={(e) =>
-                                setSedes((prev) =>
-                                  prev.map((it, i) => (i === idx ? { ...it, nombre: e.target.value } : it))
-                                )
-                              }
-                              className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-                            />
-                          </div>
-                          <div className="md:col-span-2">
-                            <label className="text-[10px] text-slate-400 block">Entrada</label>
-                            <input
-                              type="time"
-                              value={s.hora_entrada}
-                              onChange={(e) =>
-                                setSedes((prev) =>
-                                  prev.map((it, i) => (i === idx ? { ...it, hora_entrada: e.target.value } : it))
-                                )
-                              }
-                              className="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-                            />
-                          </div>
-                          <div className="md:col-span-2">
-                            <label className="text-[10px] text-slate-400 block">Salida</label>
-                            <input
-                              type="time"
-                              value={s.hora_salida}
-                              onChange={(e) =>
-                                setSedes((prev) =>
-                                  prev.map((it, i) => (i === idx ? { ...it, hora_salida: e.target.value } : it))
-                                )
-                              }
-                              className="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-                            />
-                          </div>
-                          <div className="md:col-span-2">
-                            <label className="text-[10px] text-slate-400 block">Tolerancia (min)</label>
-                            <input
-                              type="number"
-                              min={0}
-                              max={180}
-                              value={s.tolerancia_min}
-                              onChange={(e) =>
-                                setSedes((prev) =>
-                                  prev.map((it, i) =>
-                                    i === idx ? { ...it, tolerancia_min: Number(e.target.value) || 0 } : it
+                          <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+                            <div className="md:col-span-4">
+                              <div className="text-[10px] font-mono text-slate-400">
+                                {s.tipo === 'sede' ? 'SEDE OFICIAL' : 'ÁREA PERSONALIZADA'} · {s.codigo}
+                              </div>
+                              <input
+                                type="text"
+                                value={s.nombre}
+                                onChange={(e) =>
+                                  setSedes((prev) =>
+                                    prev.map((it, i) => (i === idx ? { ...it, nombre: e.target.value } : it))
                                   )
-                                )
-                              }
-                              className="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-                            />
-                          </div>
-                          <div className="md:col-span-2 flex items-end justify-end gap-1.5 pt-3 md:pt-4">
-                            <button
-                              type="button"
-                              disabled={savingSede === s.codigo}
-                              onClick={() => handleSaveSedeHorario(s)}
-                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
-                            >
-                              {savingSede === s.codigo ? '...' : 'Guardar'}
-                            </button>
-                            {s.tipo === 'area' && (
+                                }
+                                className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                              />
+                            </div>
+                            <div className="md:col-span-2">
+                              <label className="text-[10px] text-slate-400 block">Entrada</label>
+                              <input
+                                type="time"
+                                value={s.hora_entrada}
+                                onChange={(e) =>
+                                  setSedes((prev) =>
+                                    prev.map((it, i) => (i === idx ? { ...it, hora_entrada: e.target.value } : it))
+                                  )
+                                }
+                                className="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                              />
+                            </div>
+                            <div className="md:col-span-2">
+                              <label className="text-[10px] text-slate-400 block">Salida</label>
+                              <input
+                                type="time"
+                                value={s.hora_salida}
+                                onChange={(e) =>
+                                  setSedes((prev) =>
+                                    prev.map((it, i) => (i === idx ? { ...it, hora_salida: e.target.value } : it))
+                                  )
+                                }
+                                className="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                              />
+                            </div>
+                            <div className="md:col-span-2">
+                              <label className="text-[10px] text-slate-400 block">Tolerancia (min)</label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={180}
+                                value={s.tolerancia_min ?? 0}
+                                onChange={(e) =>
+                                  setSedes((prev) =>
+                                    prev.map((it, i) =>
+                                      i === idx ? { ...it, tolerancia_min: Math.max(0, Number(e.target.value) || 0) } : it
+                                    )
+                                  )
+                                }
+                                className="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
+                              />
+                            </div>
+                            <div className="md:col-span-2 flex items-end justify-end gap-1.5 pt-3 md:pt-4">
                               <button
                                 type="button"
-                                onClick={() => handleDeleteAreaSchedule(s.codigo)}
-                                className="p-1.5 rounded-lg bg-red-950/60 border border-red-800/60 text-red-300 hover:bg-red-900"
-                                title="Eliminar horario de área"
+                                disabled={savingSede === s.codigo}
+                                onClick={() => handleSaveSedeHorario(s)}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                {savingSede === s.codigo ? '...' : 'Guardar'}
                               </button>
-                            )}
+                              {s.tipo === 'area' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteAreaSchedule(s.codigo)}
+                                  className="p-1.5 rounded-lg bg-red-950/60 border border-red-800/60 text-red-300 hover:bg-red-900"
+                                  title="Eliminar horario de área"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Fila de punto GPS por sede */}
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end pt-2 border-t border-slate-800/80">
+                            <div className="sm:col-span-4">
+                              <label className="text-[10px] text-sky-300/90 block">GPS Latitud</label>
+                              <input
+                                type="number"
+                                step="0.000001"
+                                value={s.gps_latitud ?? 10.507816}
+                                onChange={(e) =>
+                                  setSedes((prev) =>
+                                    prev.map((it, i) =>
+                                      i === idx ? { ...it, gps_latitud: Number(e.target.value) } : it
+                                    )
+                                  )
+                                }
+                                className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-sky-200 font-mono"
+                              />
+                            </div>
+                            <div className="sm:col-span-4">
+                              <label className="text-[10px] text-sky-300/90 block">GPS Longitud</label>
+                              <input
+                                type="number"
+                                step="0.000001"
+                                value={s.gps_longitud ?? -66.9135998}
+                                onChange={(e) =>
+                                  setSedes((prev) =>
+                                    prev.map((it, i) =>
+                                      i === idx ? { ...it, gps_longitud: Number(e.target.value) } : it
+                                    )
+                                  )
+                                }
+                                className="w-full mt-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-sky-200 font-mono"
+                              />
+                            </div>
+                            <div className="sm:col-span-2">
+                              <label className="text-[10px] text-sky-300/90 block">Radio (m)</label>
+                              <input
+                                type="number"
+                                min={30}
+                                max={20000}
+                                value={s.gps_radio_metros ?? 2000}
+                                onChange={(e) =>
+                                  setSedes((prev) =>
+                                    prev.map((it, i) =>
+                                      i === idx ? { ...it, gps_radio_metros: Number(e.target.value) || 2000 } : it
+                                    )
+                                  )
+                                }
+                                className="w-full mt-1 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                              />
+                            </div>
+                            <div className="sm:col-span-2">
+                              <button
+                                type="button"
+                                disabled={locatingTarget === String(idx)}
+                                onClick={() => captureCurrentGps(idx)}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-sky-950/80 border border-sky-700/70 hover:bg-sky-900 text-sky-200 text-[11px] font-semibold flex items-center justify-center gap-1"
+                                title="Usar mi ubicación GPS actual para esta sede"
+                              >
+                                <Crosshair className="w-3.5 h-3.5" />
+                                {locatingTarget === String(idx) ? 'GPS...' : 'Mi GPS'}
+                              </button>
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -870,10 +1113,10 @@ export function AsysWeeklyScheduleButton() {
                   {/* Añadir nuevo horario por Área */}
                   <div className="p-4 rounded-xl bg-emerald-950/20 border border-emerald-800/40 space-y-3">
                     <h4 className="text-xs font-bold text-emerald-300 uppercase tracking-wider">
-                      + Ajustar Horario Específico para un Área
+                      + Ajustar Horario y GPS Específico para un Área
                     </h4>
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-                      <div className="sm:col-span-5">
+                      <div className="sm:col-span-4">
                         <label className="text-[11px] text-slate-300 block mb-1">Área de Trabajo</label>
                         <input
                           list="asys-areas-datalist"
@@ -906,17 +1149,220 @@ export function AsysWeeklyScheduleButton() {
                           className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white"
                         />
                       </div>
-                      <div className="sm:col-span-3">
+                      <div className="sm:col-span-2">
+                        <label className="text-[11px] text-slate-300 block mb-1">Tol. (min)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={180}
+                          value={newAreaTol}
+                          onChange={(e) => setNewAreaTol(Math.max(0, Number(e.target.value) || 0))}
+                          className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <button
+                          type="button"
+                          onClick={() => captureCurrentGps('NEW')}
+                          className="w-full px-2.5 py-2 rounded-xl bg-sky-950 border border-sky-700 text-sky-200 text-xs font-semibold flex items-center justify-center gap-1"
+                        >
+                          <Crosshair className="w-3.5 h-3.5" />
+                          Mi GPS
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                      <div className="sm:col-span-4">
+                        <label className="text-[11px] text-slate-400 block mb-1">Latitud GPS</label>
+                        <input
+                          type="number"
+                          step="0.000001"
+                          value={newAreaLat}
+                          onChange={(e) => setNewAreaLat(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-sky-200 font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-4">
+                        <label className="text-[11px] text-slate-400 block mb-1">Longitud GPS</label>
+                        <input
+                          type="number"
+                          step="0.000001"
+                          value={newAreaLng}
+                          onChange={(e) => setNewAreaLng(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-sky-200 font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="text-[11px] text-slate-400 block mb-1">Radio (m)</label>
+                        <input
+                          type="number"
+                          min={30}
+                          max={20000}
+                          value={newAreaRadio}
+                          onChange={(e) => setNewAreaRadio(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
                         <button
                           type="button"
                           onClick={handleAddAreaSchedule}
                           className="w-full px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
                         >
-                          Agregar Horario de Área
+                          + Agregar
                         </button>
                       </div>
                     </div>
                   </div>
+                </div>
+              ) : (
+                /* TAB 3: PANEL VISUAL DE JUSTIFICANTES DE SALIDA ANTICIPADA & CIERRE NOCTURNO */
+                <div className="space-y-4">
+                  <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {(
+                        [
+                          { id: 'PENDIENTES', label: `Pendientes (${pendingJustCount})` },
+                          { id: 'TODAS', label: `Todas (${justifications.length})` },
+                          { id: 'JUSTIFICADA', label: 'Justificadas' },
+                          { id: 'NO_JUSTIFICADA', label: 'No Justificadas' },
+                          { id: 'SIN_SALIDA', label: 'Cierres Sin Salida' },
+                        ] as const
+                      ).map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setJustFilter(f.id)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                            justFilter === f.id
+                              ? 'bg-amber-600 text-white shadow'
+                              : 'bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        disabled={runningNightClose}
+                        onClick={handleRunNightClose}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/90 hover:bg-indigo-500 text-white text-xs font-semibold disabled:opacity-50"
+                        title="Cierra sesiones de días anteriores que quedaron sin salida sin inventar hora falsa y notifica a Coordinación"
+                      >
+                        <Moon className="w-3.5 h-3.5" />
+                        {runningNightClose ? 'Ejecutando...' : 'Ejecutar Cierre Nocturno Ahora'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportJustificationsExcel}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 text-white text-xs font-semibold"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Excel
+                      </button>
+                    </div>
+                  </div>
+
+                  {filteredJustifications.length === 0 ? (
+                    <div className="py-14 text-center text-slate-400 text-xs border border-slate-800 rounded-xl bg-slate-950/40">
+                      No hay registros en esta categoría para los últimos 30 días.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {filteredJustifications.map((j) => {
+                        const isNoExit =
+                          j.tipo.toLowerCase().includes('cierre autom') ||
+                          j.estado.toLowerCase().includes('sin salida');
+                        const badgeClass = isNoExit
+                          ? 'bg-indigo-950 text-indigo-200 border-indigo-700'
+                          : j.justificacion_estado === 'Justificada'
+                            ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
+                            : j.justificacion_estado === 'No Justificada'
+                              ? 'bg-rose-950 text-rose-300 border-rose-700'
+                              : 'bg-amber-950 text-amber-300 border-amber-700';
+
+                        return (
+                          <div
+                            key={j.id}
+                            className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5"
+                          >
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold text-white text-sm">{j.nombre}</span>
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass}`}>
+                                    {isNoExit ? '🌙 Sin Salida · Pend. Regularización' : j.justificacion_estado}
+                                  </span>
+                                  <span className="text-[11px] text-slate-400 font-mono">{j.fechaVet}</span>
+                                </div>
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  {j.institucion} · Turno {j.turno}
+                                </div>
+                              </div>
+                              {j.justificacion_revisada_por && (
+                                <div className="text-[10px] text-slate-400 text-right font-mono">
+                                  Revisado por: <b className="text-slate-200">{j.justificacion_revisada_por}</b>
+                                  {j.justificacion_revisada_at && <div>{j.justificacion_revisada_at}</div>}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-200">
+                              {j.notas || 'Sin motivo registrado'}
+                            </div>
+
+                            {!isNoExit && (
+                              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                                <input
+                                  type="text"
+                                  value={justObsById[j.id] ?? j.justificacion_observacion ?? ''}
+                                  onChange={(e) =>
+                                    setJustObsById((prev) => ({ ...prev, [j.id]: e.target.value }))
+                                  }
+                                  placeholder="Observación de Coordinación (opcional)..."
+                                  className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white outline-none focus:border-amber-500"
+                                />
+                                <label className="flex items-center gap-1.5 text-[11px] text-rose-300 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(issueWarnById[j.id])}
+                                    onChange={(e) =>
+                                      setIssueWarnById((prev) => ({ ...prev, [j.id]: e.target.checked }))
+                                    }
+                                    className="accent-rose-500"
+                                  />
+                                  <span>Emitir amonestación si No Justificada</span>
+                                </label>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={reviewingId === j.id}
+                                    onClick={() => handleReviewJustification(j, 'Justificada')}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    Justificada
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={reviewingId === j.id}
+                                    onClick={() => handleReviewJustification(j, 'No Justificada')}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold disabled:opacity-50"
+                                  >
+                                    <XCircle className="w-3.5 h-3.5" />
+                                    No Justificada
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -924,20 +1370,32 @@ export function AsysWeeklyScheduleButton() {
             {/* Footer (solo en tab distribución) */}
             {tab === 'distribucion' && (
               <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-950/80 flex flex-wrap items-center justify-between gap-3">
-                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={syncToActiveWeek}
-                    disabled={!isCurrentWeek}
-                    onChange={(e) => setSyncToActiveWeek(e.target.checked)}
-                    className="accent-sky-500"
-                  />
-                  <span>
-                    {isCurrentWeek
-                      ? 'Sincronizar sede y horario activo en ASYS para esta semana en curso'
-                      : 'Planificación futura (se aplicará automáticamente al llegar esa semana)'}
-                  </span>
-                </label>
+                <div className="flex flex-col gap-1.5">
+                  <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={syncToActiveWeek}
+                      disabled={!isCurrentWeek}
+                      onChange={(e) => setSyncToActiveWeek(e.target.checked)}
+                      className="accent-sky-500"
+                    />
+                    <span>
+                      {isCurrentWeek
+                        ? 'Sincronizar sede y horario activo en ASYS para esta semana en curso'
+                        : 'Planificación futura (se aplicará automáticamente al llegar esa semana)'}
+                    </span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={notifyUsers}
+                      onChange={(e) => setNotifyUsers(e.target.checked)}
+                      className="accent-amber-500"
+                    />
+                    <Bell className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Notificar visualmente en pantalla en Nexus a cada colaborador asignado</span>
+                  </label>
+                </div>
 
                 <button
                   type="button"
@@ -946,7 +1404,7 @@ export function AsysWeeklyScheduleButton() {
                   className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg disabled:opacity-50 transition-colors"
                 >
                   <Save className="w-4 h-4" />
-                  {saving ? 'Guardando...' : `Guardar Distribución (${counts.total - counts.unassigned} asignados)`}
+                  {saving ? 'Guardando...' : `Guardar y Publicar (${counts.total - counts.unassigned} asignados)`}
                 </button>
               </div>
             )}

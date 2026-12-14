@@ -3,11 +3,11 @@
 
 ---
 
-**Versión:** 2.0.0  
-**Fecha de Emisión:** Noviembre 2026  
-**Clasificación:** Documento Oficial de Operaciones  
+**Versión:** 5.0.0  
+**Fecha de Emisión:** Diciembre 2026  
+**Clasificación:** Documento Oficial de Operaciones — Ecosistema de Operaciones NEXUS  
 **Repositorio Oficial:** `https://github.com/Dobran98/Nexus-System.git`  
-**Arquitectura Base:** Monorepo Desacoplado (Next.js 14 App Router / Supabase PostgreSQL 15 / Vercel Serverless)
+**Arquitectura Base:** Monorepo Desacoplado (Next.js 14 App Router / Supabase PostgreSQL 15 / Vercel Serverless + Cron)
 
 ---
 
@@ -87,27 +87,23 @@ Para salvaguardar la consistencia de la nómina y evitar fraudes:
 
 ---
 
-## 4. MÓDULO DE ASISTENCIA BIOMÉTRICA Y QR (ASYS)
+## 4. MÓDULO DE ASISTENCIA QR, SEDES Y GPS (ASYS PRO)
 
-### 4.1 Flujo Operativo de Marcación
-1. **Inicio de Sesión:** El colaborador ingresa al aplicativo de asistencia (`/apps/attendance`).
-2. **Presentación de Credencial:** Se escanea el Código QR institucional dinámico o se valida la huella digital.
-3. **Registro Automático:** El sistema captura:
-   - Tipo de evento: Entrada (`clock_in`), Inicio de Almuerzo (`break_start`), Fin de Almuerzo (`break_end`), Salida (`clock_out`).
-   - Coordenadas geográficas (Latitud y Longitud GPS).
-   - Huella digital de hardware (`device_fingerprint`).
-4. **Validación de Secuencia:** El motor PostgreSQL rechaza eventos anómalos (ejemplo: registrar salida sin haber marcado entrada previa).
+### 4.1 Horarios Oficiales y Doble Geocerca GPS por Sede
+ASYS Pro opera en **Hora Oficial de Venezuela (`America/Caracas`, UTC-4)** con paridad 1:1 contra la Gestión Centralizada de Usuarios de Nexus (`/users`):
+- **Sede Esequibo (Diurno):** `09:00 a. m. – 04:00 p. m.` con punto GPS y radio editables (incluye captura rápida **"Mi GPS"**).
+- **Sede Vicepresidencia (Tiempo Completo):** `08:00 a. m. – 06:00 p. m.` con punto GPS y radio editables.
+- **Horarios y GPS por Área:** Coordinadores y Administradores pueden crear horarios personalizados y geocercas por Área de Trabajo.
+- **Planificación Semanal y Alertas Visuales:** Desde **Gestión ASYS (Sedes, GPS y Justificantes)** se distribuye al personal de forma automática (% equilibrado o rotación vs. semana anterior) o manual. Al publicar, cada colaborador recibe un **popup visual de alto impacto** en Nexus y un **banner semanal fijo** en el Lobby.
 
-```
-[Inicio de Turno] ──> clock_in ──> [Jornada Activa]
-                           │
-                           ├──> break_start ──> [Pausa Almuerzo] ──> break_end
-                           │
-                           └──> clock_out ──> [Cierre de Jornada y Cálculo Neto]
-```
+### 4.2 Puntualidad, Salidas Anticipadas y Cierre Nocturno
+1. **Detección Automática de Retardos:** Con tolerancia configurable (actualmente **`0 min`** = puntualidad estricta), cualquier entrada posterior a la hora oficial de la sede asignada queda registrada como `Retardo` (o `Fuera de Rango · Retardo` si supera el radio GPS).
+2. **Justificante Obligatorio de Salida Anticipada:** Si el operador marca salida antes de la hora oficial de su sede, debe ingresar un justificante (mínimo 8 caracteres). Coordinación revisa el caso en la pestaña **Justificantes & Cierres** (`Justificada` / `No Justificada`, con opción de amonestación automática).
+3. **Cierre Nocturno Automático (12:10 AM VET / Bajo Demanda):** El cron `/api/asys/cron/night-close` cierra sesiones abiertas de días previos marcándolas como `Sin Salida - Pendiente de Regularización` **sin inventar horas falsas de salida** y alerta a Coordinadores/Admins.
+4. **Reportes Excel de Asistencia (`.xlsx`):** Exclusivos para Operadores y Analistas (excluyen roles coordinadores/admin/superadmin/fundador), con columnas de `Hora Entrada (VET)`, `Hora Salida (VET)`, `Retardos` y `Sin Salida (Pend. Reg.)`.
 
-### 4.2 Telemetría de Latencia Inicial
-El sistema mide con precisión de segundos el intervalo entre el `clock_in` y la primera acción efectiva en el sistema (abrir el discador de llamadas o cargar el módulo Oriana). Esta latencia se registra en `workflow_latency_logs` y alimenta el scoring diario.
+### 4.3 Telemetría de Latencia Inicial
+El sistema mide el intervalo entre la entrada y la primera acción operativa registrada, alimentando las métricas de seguimiento diario.
 
 ---
 
@@ -169,22 +165,19 @@ Si la fecha actual supera el `sla_due_date` sin que el ticket esté resuelto, el
 
 ---
 
-## 7. MÓDULO DE INGESTA MASIVA Y ANÁLISIS DE DATOS (ORIANA)
+## 7. MÓDULO DE REPORTES OPERATIVOS Y TELEGRAM (ORIANA PRO)
 
-### 7.1 Ingestor Masivo Drag & Drop
-Ubicado en el portal administrativo (`/apps/admin-portal/src/app/ingest`), permite la incorporación de grandes volúmenes de contactos sin degradar la base de datos:
+### 7.1 Rendición Diaria Validada y Despacho Automático a Telegram
+Ubicado en `/oriana`, Oriana Pro consolida la gestión operativa diaria con integridad matemática y automatización completa:
+1. **Validación Matemática Estricta (`Efectivas + Fallidas = Totales`):** Previene descuadres en los totales declarados.
+2. **Selector Multiselección de los 24 Estados de Venezuela:** Estructura de cobertura territorial limpia y descargable.
+3. **Metas Diarias por Modo de Operación:** Barra de progreso en vivo frente a la meta diaria configurada por Administración.
+4. **Semáforo en Vivo ASYS ↔ Oriana:** Cruza los ingresos reales del día en ASYS contra los reportes enviados en Oriana para identificar pendientes antes del cierre.
+5. **Personalizador Completo de Mensajes Telegram por Modo (Panel en 2 Columnas):** Coordinadores y Administradores configuran qué campos aparecen en Telegram, su orden exacto, etiquetas, encabezados/pies y vista previa fija en vivo para cada modo (ej. ocultar métricas telefónicas en Gestión Administrativa o Analista).
+6. **Exportación Excel Multi-Hoja (`.xlsx`):** Descarga consolidada con pestañas de *Resumen Diario*, *Detalle de Registros* y *Rendimiento por Operador*.
 
-1. **Carga de Archivo:** Admite arrastrar archivos delimitados por comas (`.csv` o `.txt`) con capacidad de hasta **50,000 registros por lote**.
-2. **Normalización Automática:** Convierte formatos telefónicos locales (`0414...`) a estándar internacional E.164 (`+58414...`).
-3. **Detección de Duplicados en Memoria:** Compara los números telefónicos dentro del archivo antes de enviar la solicitud a la red; marca en color ámbar las filas duplicadas e impide su inserción repetida.
-4. **Transmisión por Lotes (Chunking):** Envía la información en bloques de 100 registros mediante streaming para no saturar los límites de tiempo de ejecución serverless.
-5. **Monitoreo con Barra de Progreso:** Muestra el porcentaje de avance (0% a 100%) y entrega un resumen de inserciones exitosas versus duplicados omitidos.
-
-### 7.2 Validación y Control de Calidad Oriana
-Los analistas procesan los lotes validando consistencia comunal y territorial:
-- Registro de discrepancias (`discrepancy_count`).
-- Cálculo automático de precisión porcentual (`validation_accuracy`).
-- Hash criptográfico por registro (`record_hash`) para certificar que ningún insumo sea alterado posterior a su revisión.
+### 7.2 Ingestor Masivo Drag & Drop (`/ingest`)
+Para cargas masivas de contactos (`.csv` o `.txt` hasta 50,000 filas), el portal administrativo incluye normalización E.164 (`+58...`), deduplicación en memoria y envío por lotes con barra de progreso.
 
 ---
 

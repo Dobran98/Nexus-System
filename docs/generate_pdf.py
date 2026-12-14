@@ -234,8 +234,8 @@ full_html = f"""<!DOCTYPE html>
     <div class="cover-title">MANUAL DE FUNCIONAMIENTO Y OPERACIONES</div>
     <div style="font-size: 14pt; color: #475569; margin-top: 5px;">Sistema Unificado de Intranet Empresarial (NEXUS SYSTEM)</div>
     <div class="cover-meta">
-      <div><strong>Versión Oficial:</strong> 2.0.0 (Release Enterprise)</div>
-      <div><strong>Fecha de Emisión:</strong> Noviembre 2026</div>
+      <div><strong>Versión Oficial:</strong> 5.0.0 (Release Enterprise)</div>
+      <div><strong>Fecha de Emisión:</strong> Diciembre 2026</div>
       <div><strong>Plataforma:</strong> Next.js 14 / Supabase BaaS PostgreSQL 15 / Vercel Serverless</div>
       <div><strong>Repositorio Git:</strong> https://github.com/Dobran98/Nexus-System.git</div>
       <div><strong>Distribución:</strong> Personal Operativo, Supervisores, Analistas y Administradores de Infraestructura</div>

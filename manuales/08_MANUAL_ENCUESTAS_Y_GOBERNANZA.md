@@ -1,23 +1,26 @@
-# 🛡️ MANUAL DE ENCUESTAS, GOBERNANZA, MODALES Y RBAC
+# 🛡️ MANUAL DE ENCUESTAS, GOBERNANZA, REPORTES Y RBAC
 
 **Dirigido a:** `Coordinador`, `Coordinador General`, `Admin`, `Superadmin`, `Fundador Dev`  
-**Rutas & Modales:** `/users` (`/admin/usuarios`), **Monitor ASYS**, **Encuestas**, **Emitir Aviso**, **Módulos (Feature Flags)**
+**Versión:** 5.0.0 · **Actualización:** Diciembre 2026  
+**Rutas & Modales:** `/users`, **Monitor ASYS**, **Encuestas**, **Emitir Aviso**, **Registro de Errores**, **Gobernanza (Feature Flags)**
 
 ---
 
-## 1. Gestión Corporativa de Personal y Fotos (`/users`)
+## 1. Gestión Corporativa Centralizada de Personal (`/users`)
 
-Los roles `Coordinador General`, `Admin`, `Superadmin` y `Fundador Dev` administran el ciclo completo de credenciales `@impress.com`:
+**Nexus `/users`** es el único centro de administración de identidades del ecosistema (paridad estricta 1:1 con **ASYS** y **Oriana**). Sus botones de acción están ubicados en una barra limpia debajo del buscador para acceso sin recortes:
 
-- **Crear Usuario:** Asignar nombre completo, cédula, correo `@impress.com`, rol en la jerarquía oficial (`Analista - Operador` hasta `Superadmin`), turno, extensión/terminal y **fotografía corporativa (`foto_url`)**.
-- **Editar & Fotos Corporativas:** Actualizar datos de contacto, áreas autorizadas y fotografía visible en perfiles y directorio sin salir de la intranet.
-- **Congelar / Reactivar:** Suspender temporalmente un acceso (`is_active = false`) conservando toda la bitácora de auditoría.
-- **Liberar Cooldown (7 Días):** Desbloquear la edición del perfil en `/profile` antes de cumplir la semana reglamentaria.
-- **Monitor ASYS (Modal Puente):** Consultar sesiones abiertas en sala, ausentes del día, aprobar permisos y registrar marcajes manuales de asistencia desde `/users`.
-- **Scoring & Lifecycle 500 MB:** Consultar el ranking ponderado (`Asys 30% + Briana 40% + Oriana 30%`, recalculo permitido para Supervisor+) y ejecutar purgas de mantenimiento (> 90 días, exclusivo Superadmin / Fundador Dev / Cron).
+- **Crear Usuario (`@impress.com` / `@gmail.com`):** Permite escribir el nombre de usuario y elegir el dominio desde un desplegable (`@impress.com` o `@gmail.com`), asignar rol RBAC, turno, áreas y fotografía corporativa.
+- **Editar / Suspender Acceso en 1 Clic / Eliminar:**
+  - Suspender un acceso bloquea inmediatamente el inicio de sesión (`is_active = false`) y retira al usuario de la nómina y asistencia activas.
+  - Tanto las bajas como las suspensiones trasladan el historial del usuario al **Archivo Histórico (exclusivo Fundador Dev)** para nunca perder trazabilidad ni contaminar los reportes vigentes.
+- **Descargar Nómina (`.xlsx`):** Exporta todo el personal activo desde **Coordinador General hacia abajo**, excluyendo automáticamente cuentas `Superadmin` y `Fundador Dev`.
+- **Descargar Asistencia (`.xlsx`):** Permite elegir **Día específico**, **Semana actual**, **Mes actual** o **Rango de fechas**, exportando **exclusivamente Operadores y Analistas** con 2 hojas (*Asistencia Detallada* y *Resumen por Operador* con columnas de `Retardos` y `Sin Salida`).
+- **Archivo Histórico Dev (exclusivo Fundador Dev):** Consulta y exportación de usuarios eliminados/suspendidos y su histórico de asistencias archivadas.
+- **Liberar Cooldown (7 Días):** Desbloquea la edición del perfil en `/profile` cuando se requiere un cambio urgente.
 
 > [!CAUTION]
-> **Seguridad de Rangos (Stealth Governance):** Ningún `Admin` o `Coordinador General` puede visualizar, editar ni asignar cuentas `Superadmin` o `Fundador Dev`. La validación en backend usa `getUserRbacContext` e identidad exacta verificada.
+> **Gobierno Sigiloso (Stealth Governance):** Ningún `Admin` o `Coordinador General` puede visualizar, editar ni asignar cuentas `Superadmin` o `Fundador Dev`.
 
 ---
 
@@ -25,26 +28,34 @@ Los roles `Coordinador General`, `Admin`, `Superadmin` y `Fundador Dev` administ
 
 Disponible desde el botón **Encuestas** del Navbar (`EncuestasModal`):
 
-1. **Para Analistas y Supervisores:** Permite responder sondeos activos (calificación 1–5 estrellas, opción múltiple y comentario abierto) evitando duplicidad.
-2. **Para Coordinadores, Coordinadores Generales y Admins:**
-   - **Crear Nueva Encuesta:** Definir título, categoría, días de vigencia y constructor dinámico de preguntas. Al publicar, emite una notificación global (`global@impress.com`) al personal.
-   - **Resultados & Analítica:** Visualizar total de respuestas, promedios por pregunta, desglose porcentual y retroalimentación textual, además de abrir o cerrar el sondeo.
+1. **Para Analistas y Supervisores:** Responden únicamente las encuestas activas dirigidas a su rol/audiencia (estrellas 1–5, opción múltiple y texto abierto).
+2. **Para Coordinadores, Coordinadores Generales, Admins y Superadmins:**
+   - **Crear y Editar Encuestas:** Título, categoría, vigencia, **audiencia objetivo** (todos o roles específicos) y constructor dinámico de preguntas.
+   - **Activar / Ocultar (Mostrar / Desactivar):** Alternar visibilidad de encuestas sin perder sus respuestas, además de abrir/cerrar recepción o eliminar sondeos.
+   - **Historial, Analítica y Descarga de Data:** Visualizar métricas en vivo, consultar el historial completo de encuestas y descargar todas las respuestas en **Excel/CSV**.
 
 ---
 
-## 3. Emisión de Avisos Transversales (`Emitir Aviso`)
+## 3. Emisión de Avisos Transversales (`Emitir Aviso`) y Alertas Visuales
 
-El modal **Emitir Aviso** (`EmitirAvisoModal` + `GlobalNotificationOverlay`) permite a `Supervisores` y rangos superiores enviar comunicados:
-
-- **Alcance:** 🌐 **Global** (toda la plataforma), 👤 **Individual** (usuario específico) o 👥 **Por Rol** (`multi_operator`, `supervisor`, `coordinador`, `coordinador_general`, `module_admin`, `data_analyst`, `auditor`).
-- **Alerta Flotante Inmediata (`Popup`):** Despliega un modal prioritario sobre cualquier vista o iframe abierto (`Asys`, `Briana`, `Oriana`, `JADE`) exigiendo confirmación de lectura.
+El modal **Emitir Aviso** (`EmitirAvisoModal` + `GlobalNotificationOverlay`) permite enviar comunicados:
+- **Alcance:** 🌐 Global, 👤 Individual o 👥 Por Rol.
+- **Alerta Flotante Inmediata (`Popup`):** Muestra un modal prioritario encima de cualquier vista abierta exigiendo confirmación de lectura.
+- **Alertas Automáticas ASYS:** Al publicar una distribución semanal en ASYS, Nexus genera automáticamente alertas visuales colorizadas (Esequibo azul / Vicepresidencia violeta) para cada colaborador asignado.
 
 ---
 
-## 4. Consola de Gobernanza de Módulos (`Feature Flags`)
+## 4. Registro Deduplicado de Errores (`ErrorLogsButton`)
 
-Exclusiva para `Fundador Dev` y `Superadmin` desde el botón **Módulos** (`ModuleGovernanceModal`):
+Accesible para `Fundador Dev` y roles autorizados en Gobernanza:
+- Agrupa automáticamente errores ocurridos en producción por **huella única** (acción/ruta + mensaje), incrementando un **contador de ocurrencias** en lugar de duplicar miles de filas.
+- Permite filtrar por módulo/estado, inspeccionar contexto técnico y marcar errores como **Resueltos**.
 
-- 🟢 **Público:** Operativo para todos los roles autorizados.
-- 🟡 **Solo Pruebas Dev:** Visible y accesible únicamente para `Fundador Dev` y `Superadmin` para pruebas en caliente antes de liberar cambios.
-- 🔴 **Mantenimiento:** Bloquea temporalmente el acceso mostrando un aviso institucional (`ModuleBlockedScreen`).
+---
+
+## 5. Consola de Gobernanza de Módulos, Modales y Manuales (`Feature Flags`)
+
+Exclusiva para `Fundador Dev` (y `Superadmin` en controles delegados) desde el botón **Módulos** (`ModuleGovernanceModal`):
+- **Estados por Módulo:** 🟢 `Público`, 🟡 `Solo Pruebas Dev` (invisible y bloqueado para los demás roles) y 🔴 `Mantenimiento`.
+- **Gobernanza de Modales:** Define exactamente qué roles pueden ver y abrir cada modal del sistema (Encuestas, Manuales, Emitir Aviso, Notificaciones, Estación de Trabajo, Gobernanza, Logs de Errores).
+- **Manuales Dinámicos por Permiso:** Los usuarios ven automáticamente en **Manuales** únicamente la documentación de los módulos habilitados para su perfil (o el subconjunto explícitamente autorizado desde Gobernanza).

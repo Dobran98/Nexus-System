@@ -170,6 +170,70 @@ export default async function AdminHomePage() {
     todayAttendance = null;
   }
 
+  // 2.5 Obtener asignación semanal activa en ASYS (Sede Esequibo / Vicepresidencia / Área)
+  let activeWeeklySchedule: {
+    sedeCodigo: string;
+    sedeNombre: string;
+    horaEntrada12: string;
+    horaSalida12: string;
+    toleranciaMin: number;
+    semanaLabel: string;
+  } | null = null;
+  try {
+    const [ty, tm, td] = todayDateStr.split('-').map((n) => parseInt(n, 10));
+    const dtUtc = new Date(Date.UTC(ty, (tm || 1) - 1, td || 1, 12, 0, 0));
+    const dow = dtUtc.getUTCDay();
+    dtUtc.setUTCDate(dtUtc.getUTCDate() + (dow === 0 ? -6 : 1 - dow));
+    const currentMondayYmd = dtUtc.toISOString().slice(0, 10);
+    const friUtc = new Date(dtUtc);
+    friUtc.setUTCDate(friUtc.getUTCDate() + 4);
+    const currentFridayYmd = friUtc.toISOString().slice(0, 10);
+
+    const { data: wkRow } = await (supabase.from('asys_distribucion_semanal') as any)
+      .select('sede_codigo, area_nombre, hora_entrada, hora_salida')
+      .eq('semana_inicio', currentMondayYmd)
+      .eq('user_id', user.id)
+      .maybeSingle();
+
+    if (wkRow?.sede_codigo) {
+      const { data: sedeInfo } = await (supabase.from('asys_sedes_horarios') as any)
+        .select('nombre, tolerancia_min')
+        .eq('codigo', wkRow.sede_codigo)
+        .maybeSingle();
+
+      const fmt12 = (hhmm: string) => {
+        const [hS, mS] = String(hhmm || '09:00').split(':');
+        const h24 = parseInt(hS, 10) || 0;
+        const mm = parseInt(mS, 10) || 0;
+        const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+        return `${String(h12).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${h24 >= 12 ? 'p. m.' : 'a. m.'}`;
+      };
+      const fmtShort = (ymd: string) => {
+        const [, m, d] = ymd.split('-');
+        return `${d}/${m}`;
+      };
+
+      activeWeeklySchedule = {
+        sedeCodigo: String(wkRow.sede_codigo).toUpperCase(),
+        sedeNombre:
+          wkRow.sede_codigo === 'ESEQUIBO'
+            ? 'Sede Esequibo'
+            : wkRow.sede_codigo === 'VICEPRESIDENCIA'
+              ? 'Sede Vicepresidencia'
+              : sedeInfo?.nombre || wkRow.area_nombre || wkRow.sede_codigo,
+        horaEntrada12: fmt12(wkRow.hora_entrada),
+        horaSalida12: fmt12(wkRow.hora_salida),
+        toleranciaMin:
+          sedeInfo?.tolerancia_min !== null && sedeInfo?.tolerancia_min !== undefined
+            ? Number(sedeInfo.tolerancia_min)
+            : 0,
+        semanaLabel: `Lun ${fmtShort(currentMondayYmd)} al Vie ${fmtShort(currentFridayYmd)}`,
+      };
+    }
+  } catch {
+    activeWeeklySchedule = null;
+  }
+
   // 3. Obtener áreas autorizadas
   const userAreas: string[] = Array.isArray(legacyUser?.areas_ids)
     ? legacyUser.areas_ids
@@ -431,6 +495,71 @@ export default async function AdminHomePage() {
               </span>
             </div>
           </div>
+
+          {/* Banner visual permanente de Sede y Horario Semanal ASYS */}
+          {canAsys && activeWeeklySchedule && (
+            <div
+              className={`rounded-2xl p-4 sm:p-5 border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg ${
+                activeWeeklySchedule.sedeCodigo === 'VICEPRESIDENCIA'
+                  ? 'bg-gradient-to-r from-violet-950/90 via-indigo-950/80 to-slate-950 border-violet-500/70'
+                  : activeWeeklySchedule.sedeCodigo === 'ESEQUIBO'
+                    ? 'bg-gradient-to-r from-sky-950/90 via-blue-950/80 to-slate-950 border-sky-500/70'
+                    : 'bg-gradient-to-r from-emerald-950/90 via-teal-950/80 to-slate-950 border-emerald-500/70'
+              }`}
+            >
+              <div className="flex items-start sm:items-center gap-3.5">
+                <div
+                  className={`h-12 w-12 rounded-2xl flex items-center justify-center text-2xl shrink-0 border ${
+                    activeWeeklySchedule.sedeCodigo === 'VICEPRESIDENCIA'
+                      ? 'bg-violet-500/20 border-violet-400/50'
+                      : activeWeeklySchedule.sedeCodigo === 'ESEQUIBO'
+                        ? 'bg-sky-500/20 border-sky-400/50'
+                        : 'bg-emerald-500/20 border-emerald-400/50'
+                  }`}
+                >
+                  {activeWeeklySchedule.sedeCodigo === 'VICEPRESIDENCIA'
+                    ? '🏛️'
+                    : activeWeeklySchedule.sedeCodigo === 'ESEQUIBO'
+                      ? '🏢'
+                      : '📍'}
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/10 text-white font-bold">
+                      TU SEDE ESTA SEMANA · {activeWeeklySchedule.semanaLabel}
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                        activeWeeklySchedule.toleranciaMin === 0
+                          ? 'bg-rose-950/80 text-rose-200 border-rose-600/60 font-bold'
+                          : 'bg-amber-950/80 text-amber-200 border-amber-600/60'
+                      }`}
+                    >
+                      Tolerancia: {activeWeeklySchedule.toleranciaMin} min
+                    </span>
+                  </div>
+                  <div className="text-lg sm:text-xl font-black text-white mt-1">
+                    {activeWeeklySchedule.sedeNombre}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-3 sm:gap-4 bg-slate-950/70 px-4 py-2.5 rounded-xl border border-white/10 self-start sm:self-center">
+                <div className="text-center">
+                  <div className="text-[10px] font-mono uppercase text-slate-400">Entrada</div>
+                  <div className="text-base sm:text-lg font-black text-emerald-300 tabular-nums">
+                    {activeWeeklySchedule.horaEntrada12}
+                  </div>
+                </div>
+                <div className="text-slate-600 font-bold">→</div>
+                <div className="text-center">
+                  <div className="text-[10px] font-mono uppercase text-slate-400">Salida</div>
+                  <div className="text-base sm:text-lg font-black text-amber-300 tabular-nums">
+                    {activeWeeklySchedule.horaSalida12}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Despacho del Día (filtrado dinámicamente según permisos y módulos visibles) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

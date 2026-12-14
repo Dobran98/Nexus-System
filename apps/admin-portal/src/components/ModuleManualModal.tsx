@@ -35,29 +35,31 @@ export interface ManualContent {
 export const MODULE_MANUALS: Record<string, ManualContent> = {
   asys: {
     moduleId: 'asys',
-    moduleName: 'ASYS — Asistencia, Guardias & Seguridad',
+    moduleName: 'ASYS — Asistencia, Sedes, GPS & Guardias',
     badge: 'Módulo 1 · Presencia',
     icon: QrCode,
-    overview: 'Sistema institucional para el registro seguro de entrada y salida mediante escaneo de Código QR maestro y geolocalización GPS obligatoria, sincronizado con el indicador ● DENTRO / ● FUERA en el Lobby y el Monitor Puente Administrativo.',
+    overview: 'Sistema institucional de asistencia por Código QR maestro y doble geocerca GPS por sede (Esequibo 9:00 AM–4:00 PM y Vicepresidencia 8:00 AM–6:00 PM), con detección automática de retardos (tolerancia configurable, actualmente 0 min), justificante obligatorio de salida anticipada, cierre nocturno automático sin horas falsas y notificaciones visuales de horario semanal.',
     operatorSteps: [
-      'Al llegar a la sede, abra /asistencia o pulse "Marcar Ahora" desde su Estación de Trabajo.',
-      'Active el GPS de su celular y otorgue permisos de cámara y ubicación al navegador.',
-      'Apunte la cámara hacia el Código QR Maestro ubicado en sala.',
-      'Confirme el registro de Entrada: su tarjeta en el Lobby pasará automáticamente a estado ● DENTRO.',
-      'Al finalizar su turno, repita el escaneo para registrar la Salida y cambiar a estado ● FUERA.'
+      'Al iniciar la semana, confirme el aviso visual de Horario Semanal en pantalla y verifique su sede asignada en el banner del Lobby (Esequibo 9:00 AM–4:00 PM, Vicepresidencia 8:00 AM–6:00 PM o Área asignada).',
+      'Al llegar a su sede, abra /asistencia o pulse "Marcar Ahora" desde su Estación de Trabajo.',
+      'Active el GPS de su celular y otorgue permisos de cámara y ubicación; el sistema validará automáticamente su distancia respecto al punto GPS de la sede asignada.',
+      'Escanee el Código QR Maestro para registrar su Entrada (hora oficial Venezuela VET). Recuerde que con tolerancia en 0 min cualquier entrada posterior a la hora oficial queda marcada como Retardo.',
+      'Al finalizar su turno, escanee nuevamente para registrar la Salida. Si se retira antes de su hora oficial de salida, el sistema exigirá redactar un justificante obligatorio (mínimo 8 caracteres) que pasará a revisión de Coordinación.'
     ],
     supervisorGuidelines: [
-      'Usar el botón "Monitor ASYS" en /users (Puente Administrativo Intranet) para ver sesiones abiertas y ausentes sin salir de Nexus.',
-      'Registrar marcajes manuales justificados desde el Monitor ASYS ante fallas de GPS o extravío de celular.',
-      'Aprobar o rechazar solicitudes de permisos, guardias especiales y suplencias.'
+      'Use el botón "Gestión ASYS (Sedes, GPS y Justificantes)" en /asys para distribuir al personal entre Esequibo y Vicepresidencia (automática por porcentaje, rotación vs. semana anterior o ajuste manual) y enviar alertas visuales en Nexus al publicar.',
+      'En la pestaña "Horarios, Tolerancia y GPS", ajuste la hora de entrada/salida, la tolerancia de retardo (actualmente 0 min) y el punto GPS + radio en metros de cada sede o área usando el botón "Mi GPS".',
+      'En la pestaña "Justificantes & Cierres", revise las Salidas Anticipadas (marcar Justificada o No Justificada con opción de amonestación automática) y ejecute el Cierre Nocturno bajo demanda si fuese necesario (también corre automáticamente a las 12:10 AM VET sin inventar horas falsas de salida).',
+      'La gestión de usuarios (altas, bajas, suspensiones y descargas Excel de Nómina/Asistencia) está centralizada exclusivamente en Nexus (/users) con paridad 1:1 hacia ASYS.'
     ],
     faq: [
-      { q: '¿Qué hacer si el navegador indica "Fuera de Rango Geográfico"?', a: 'Conéctese al WiFi institucional o acérquese brevemente a una ventana para que el GPS calibre con precisión menor a 50 metros del centro de la sede.' },
-      { q: '¿Se puede marcar entrada desde casa si tengo turno remoto?', a: 'Solo si Coordinación o Administración habilitó la excepción correspondiente o registra asistencia supervisada.' }
+      { q: '¿Qué hacer si el navegador indica "Fuera de Rango Geográfico"?', a: 'Verifique que está marcando en la sede asignada esta semana (Esequibo o Vicepresidencia) y conéctese al WiFi institucional para calibrar el GPS. Coordinación puede recalibrar el punto GPS de cada sede desde Gestión ASYS.' },
+      { q: '¿Qué ocurre si salgo antes de mi hora oficial?', a: 'El sistema exige ingresar un motivo/justificante (mínimo 8 caracteres) y registra la salida como "Salida Anticipada" en estado Pendiente para revisión de Coordinación.' },
+      { q: '¿Qué pasa si un operador olvida marcar su salida?', a: 'El Cierre Nocturno Automático (12:10 AM VET) cierra la sesión abierta marcándola como "Sin Salida - Pendiente de Regularización" sin inventar una hora de salida falsa y alerta a los Coordinadores.' }
     ],
     bestPractices: [
-      'No comparta fotos del Código QR Maestro; el sistema audita coordenadas GPS y distancia en metros.',
-      'Si olvida marcar su salida, notifique de inmediato a su Supervisor para cierre manual auditado.'
+      'Revise cada lunes su Banner de Sede Semanal en el Lobby antes de trasladarse para confirmar si le corresponde Esequibo (9am–4pm) o Vicepresidencia (8am–6pm).',
+      'Marque su entrada puntualmente (tolerancia vigente: 0 min) y nunca comparta fotografías del Código QR Maestro.'
     ]
   },
   briana: {
@@ -91,29 +93,31 @@ export const MODULE_MANUALS: Record<string, ManualContent> = {
   },
   oriana: {
     moduleId: 'oriana',
-    moduleName: 'ORIANA — Command Center & Reportes Operativos',
+    moduleName: 'ORIANA — Command Center, Telegram & Reportes Pro',
     badge: 'Módulo 3 · Analítica',
     icon: LineChart,
-    overview: 'Centro de mando para la rendición de gestión diaria, consolidación de incidencias territoriales y validación de actividades realizadas por el equipo.',
+    overview: 'Centro de mando para la rendición de gestión diaria con despacho automático a Telegram, validación matemática estricta (Efectivas + Fallidas = Totales), selector multiselección de los 24 estados de Venezuela, metas diarias por modo, semáforo en vivo ASYS ↔ Oriana y exportación Excel multi-hoja (.xlsx).',
     operatorSteps: [
-      'Al finalizar su turno, ingrese a Oriana desde el menú principal de Nexus.',
-      'Seleccione el área de trabajo en la que prestó servicio hoy (ej. SALA DE CONFERENCIAS - P6).',
-      'Indique la cantidad de llamadas efectivas realizadas y los casos comunitarios atendidos.',
-      'Si trabajó jornada extendida, marque la casilla "Trabajé todo el día".',
-      'Presione "Enviar Reporte Diario" y confirme el mensaje de recepción satisfactoria.'
+      'Al finalizar su jornada (Esequibo 9:00 AM–4:00 PM o Vicepresidencia 8:00 AM–6:00 PM), ingrese a Oriana desde el Lobby de Nexus.',
+      'Seleccione el Modo de Operación y el Área de Trabajo donde prestó servicio hoy.',
+      'Complete los indicadores requeridos: el sistema calcula y valida automáticamente Efectivas + Fallidas = Totales y muestra su avance frente a la meta diaria del modo.',
+      'Si el modo requiere distribución territorial, seleccione uno o varios estados en el selector multiselección de los 24 estados de Venezuela.',
+      'Presione "Enviar Reporte Diario": Oriana guarda el registro en Supabase y despacha automáticamente el reporte formateado al grupo de Telegram configurado.'
     ],
     supervisorGuidelines: [
-      'Cruzar los datos reportados en Oriana con los registros automáticos del discador Briana.',
-      'Detectar anomalías en el volumen de llamadas reportadas y emitir solicitudes de aclaratoria.',
-      'Generar los informes ejecutivos diarios para la Coordinación General.'
+      'Consulte el Semáforo en Vivo ASYS ↔ Oriana para ver qué operadores marcaron entrada en ASYS hoy y quiénes faltan por enviar su reporte diario en Oriana.',
+      'En Configuración de Oriana (diseño en 2 columnas con sub-pestañas): configure Modos de Operación, Metas Diarias, Indicadores, Variables, Áreas de Trabajo y Destinatarios de Telegram.',
+      'Use el Personalizador de Mensajes de Telegram por Modo (con vista previa en vivo) para decidir exactamente qué campos se muestran, en qué orden, sus etiquetas y encabezados/pies para cada modo (ej. ocultar métricas de llamada en Gestión Administrativa).',
+      'Exporte la data consolidada en formato Excel multi-hoja (.xlsx) con pestañas de Resumen Diario, Detalle de Registros y Rendimiento por Operador.'
     ],
     faq: [
-      { q: '¿Puedo enviar más de un reporte el mismo día?', a: 'No. El sistema solo admite un reporte diario por operador para garantizar la integridad de la auditoría.' },
-      { q: '¿Qué pasa si me equivoqué en un número al enviar?', a: 'Contacte a su Supervisor de sala antes del cierre nocturno para que habilite la edición supervisada.' }
+      { q: '¿Por qué ya no aparece la casilla "Trabajé todo el día"?', a: 'Los turnos fueron estandarizados en ASYS y Oriana según la sede asignada: Esequibo (9:00 AM – 4:00 PM) y Vicepresidencia (8:00 AM – 6:00 PM).' },
+      { q: '¿Cómo funciona el cálculo de Efectivas, Fallidas y Totales?', a: 'Oriana exige coherencia aritmética exacta (Efectivas + Fallidas = Totales) para impedir inconsistencias en reportes gerenciales y telegrams.' },
+      { q: '¿Qué pasa si me equivoqué al enviar mi reporte?', a: 'Contacte a su Coordinador o Administrador para registrar la corrección auditada antes del corte del día.' }
     ],
     bestPractices: [
-      'Envíe su reporte 10 minutos antes de marcar la salida en Asys.',
-      'Verifique que los números coincidan con las planillas físicas o digitales de su turno.'
+      'Envíe su reporte 10 minutos antes de marcar la salida en Asys para aparecer en verde en el Semáforo ASYS ↔ Oriana.',
+      'Verifique en la vista previa del personalizador de Telegram que los modos administrativos oculten campos telefónicos innecesarios.'
     ]
   },
   reclasificacion: {
@@ -209,24 +213,27 @@ export const MODULE_MANUALS: Record<string, ManualContent> = {
   },
   gobernanza: {
     moduleId: 'gobernanza',
-    moduleName: 'Gobernanza, Personal (/users), Fotos & Modales Admin',
+    moduleName: 'Gobernanza, Personal (/users), Reportes & Modales Admin',
     badge: 'Administración RBAC',
     icon: ShieldCheck,
-    overview: 'Suite ejecutiva para administrar credenciales @impress.com, fotografías corporativas, jerarquía RBAC (6 niveles), notificaciones emergentes, Monitor Puente ASYS, Feature Flags y ciclo de vida de datos.',
+    overview: 'Centro único de identidades Nexus con paridad 1:1 hacia ASYS y Oriana (dominios @impress.com y @gmail.com), jerarquía RBAC de 6 niveles, descargas Excel de Nómina y Asistencia, Archivo Histórico exclusivo Dev, Encuestas con segmentación, Registro Deduplicado de Errores y Gobernanza granular de Módulos/Modales/Manuales.',
     operatorSteps: [
       'En "Mi Perfil" (/profile) revise sus datos y utilice su cuota semanal de actualización (cada edición activa un cooldown de 7 días).',
-      'Si necesita corrección urgente antes de los 7 días o actualización de foto corporativa, solicítela a su Administrador.'
+      'Consulte únicamente los Manuales habilitados para los módulos autorizados a su perfil desde el botón "Manuales" del Navbar.'
     ],
     supervisorGuidelines: [
-      'En Gestión de Personal (/users): cree o edite usuarios, cargue su fotografía corporativa (foto_url), reasigne áreas/turnos, congele accesos o libere el cooldown de 7 días.',
-      'Use "Emitir Aviso" en el Navbar para enviar comunicados Globales, Por Rol o Individuales; marque "Desplegar como Alerta Flotante" para mostrar un modal prioritario encima de cualquier módulo.',
-      'Superadmin y Fundador Dev disponen del botón "Módulos" (Feature Flags en vivo: Público / Solo Pruebas Dev / Mantenimiento) y del mantenimiento Lifecycle (purga de logs > 90 días).'
+      'En Gestión de Personal (/users): cree usuarios eligiendo dominio @impress.com o @gmail.com, edite roles/turnos/fotos, suspenda accesos con 1 clic o elimine cuentas (todo cambio se propaga automáticamente a ASYS y Oriana; usuarios eliminados o suspendidos pasan al Archivo Histórico exclusivo Dev para no ensuciar nómina ni asistencia activa).',
+      'Descargue reportes Excel (.xlsx) directamente desde /users: "Descargar Nómina" (excluye Superadmin y Fundador) y "Descargar Asistencia" por día, semana, mes o rango (exclusivo para Operadores y Analistas, con columnas de Retardos y Sin Salida).',
+      'Use "Emitir Aviso" en el Navbar para comunicados Globales, Por Rol o Individuales con opción de Popup inmediato, y gestione Encuestas (crear, editar, ocultar/mostrar, segmentar por rol y exportar respuestas).',
+      'Fundador Dev dispone además de la Consola de Gobernanza (permisos por módulo, visibilidad de modales y manuales) y del Registro Deduplicado de Errores.'
     ],
     faq: [
-      { q: '¿Por qué un Admin no ve a los usuarios Superadmin o Fundador Dev en /users?', a: 'Por política de Gobierno Sigiloso (Stealth Governance), las cuentas Superadmin y Fundador Dev permanecen ocultas para los rangos 1 a 4.' }
+      { q: '¿Por qué un Admin no ve a los usuarios Superadmin o Fundador Dev en /users ni en Nómina?', a: 'Por política de Gobierno Sigiloso (Stealth Governance), las cuentas Superadmin y Fundador Dev permanecen ocultas para los rangos 1 a 4 y se excluyen automáticamente de la Nómina.' },
+      { q: '¿Dónde quedan los registros de usuarios eliminados o suspendidos?', a: 'Se respaldan íntegramente en las tablas de Archivo Histórico accesibles solo desde el panel del Fundador Dev, saliendo de las tablas operativas de ASYS y Nómina.' }
     ],
     bestPractices: [
-      'Asigne fotografías corporativas actualizadas en /users para dar identidad visual en el Lobby, Asys y directorios.'
+      'Centralice todas las altas, ediciones y suspensiones en Nexus (/users) para mantener paridad 1:1 en todo el ecosistema.',
+      'Revise periódicamente el Registro de Errores para corregir incidencias reportadas en producción.'
     ]
   }
 };
@@ -293,226 +300,195 @@ export function ModuleManualModal({ isOpen, onClose, initialModuleId = 'asys' }:
     <ModalPortal>
       <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200 overflow-y-auto">
         <div className="relative w-full max-w-4xl max-h-[90vh] bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col overflow-hidden my-auto">
-        
-        {/* Cabecera */}
-        <div className="px-6 py-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/60 shrink-0">
-          <div className="flex items-center space-x-3">
-            <div className="h-10 w-10 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-blue-950/40">
-              <BookOpen className="w-5 h-5" />
+
+          {/* Cabecera */}
+          <div className="px-6 py-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/60 shrink-0">
+            <div className="flex items-center space-x-3">
+              <div className="h-10 w-10 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-blue-950/40">
+                <BookOpen className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
+                  Manual de Operación & Protocolos
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-950 text-blue-300 border border-blue-800/80">
+                    Nexus Docs
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Guías de uso rápido, paso a paso, preguntas frecuentes y directrices de supervisión
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-base font-bold text-white tracking-tight flex items-center gap-2">
-                Manual de Operación & Protocolos
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-950 text-blue-300 border border-blue-800/80">
-                  Nexus Docs
-                </span>
-              </h3>
-              <p className="text-xs text-slate-400">
-                Guías de uso rápido, paso a paso, preguntas frecuentes y directrices de supervisión
+
+            <button
+              onClick={onClose}
+              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          {/* Selector Horizontal de Módulo (solo manuales habilitados por permisos) */}
+          {!loadingPermissions && visibleManuals.length > 0 && (
+            <div className="px-6 py-2.5 bg-slate-950/40 border-b border-slate-800/80 flex items-center gap-2 overflow-x-auto shrink-0 no-scrollbar">
+              {visibleManuals.map((m) => {
+                const isSelected = currentManual?.moduleId === m.moduleId;
+                const ModIcon = m.icon;
+
+                return (
+                  <button
+                    key={m.moduleId}
+                    type="button"
+                    onClick={() => { setSelectedModuleId(m.moduleId); setActiveTab('operator'); }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${isSelected
+                        ? 'bg-blue-600 text-white shadow-md shadow-blue-900/30'
+                        : 'bg-slate-950/60 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800/80'
+                      }`}
+                  >
+                    <ModIcon className="w-3.5 h-3.5" />
+                    <span>{m.moduleName.split('—')[0].trim()}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {loadingPermissions ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-12 text-slate-400 gap-3 text-xs">
+              <RefreshCw className="w-5 h-5 animate-spin text-blue-400" />
+              <span>Cargando manuales autorizados para tu perfil...</span>
+            </div>
+          ) : !currentManual ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-12 text-center space-y-3">
+              <div className="h-12 w-12 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center text-slate-400">
+                <Lock className="w-6 h-6" />
+              </div>
+              <h4 className="text-sm font-bold text-white">Sin manuales habilitados</h4>
+              <p className="text-xs text-slate-400 max-w-sm">
+                Actualmente no hay manuales visibles para tu perfil o módulos asignados.
               </p>
             </div>
-          </div>
-          
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Selector Horizontal de Módulo (solo manuales habilitados por permisos) */}
-        {!loadingPermissions && visibleManuals.length > 0 && (
-          <div className="px-6 py-2.5 bg-slate-950/40 border-b border-slate-800/80 flex items-center gap-2 overflow-x-auto shrink-0 no-scrollbar">
-            {visibleManuals.map((m) => {
-              const isSelected = currentManual?.moduleId === m.moduleId;
-              const ModIcon = m.icon;
-
-              return (
-                <button
-                  key={m.moduleId}
-                  type="button"
-                  onClick={() => { setSelectedModuleId(m.moduleId); setActiveTab('operator'); }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
-                    isSelected
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-900/30'
-                      : 'bg-slate-950/60 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800/80'
-                  }`}
-                >
-                  <ModIcon className="w-3.5 h-3.5" />
-                  <span>{m.moduleName.split('—')[0].trim()}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {loadingPermissions ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-12 text-slate-400 gap-3 text-xs">
-            <RefreshCw className="w-5 h-5 animate-spin text-blue-400" />
-            <span>Cargando manuales autorizados para tu perfil...</span>
-          </div>
-        ) : !currentManual ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-12 text-center space-y-3">
-            <div className="h-12 w-12 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center text-slate-400">
-              <Lock className="w-6 h-6" />
-            </div>
-            <h4 className="text-sm font-bold text-white">Sin manuales habilitados</h4>
-            <p className="text-xs text-slate-400 max-w-sm">
-              Actualmente no hay manuales visibles para tu perfil o módulos asignados.
-            </p>
-          </div>
-        ) : (
-        <>
-        {/* Resumen del Módulo Seleccionado */}
-        <div className="p-6 bg-slate-950/20 border-b border-slate-800/60 shrink-0 flex items-start gap-4">
-          <div className="h-12 w-12 rounded-2xl bg-blue-950/80 border border-blue-800/60 flex items-center justify-center text-blue-400 shrink-0">
-            <IconComponent className="w-6 h-6" />
-          </div>
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <h4 className="text-base font-extrabold text-white">{currentManual.moduleName}</h4>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
-                {currentManual.badge}
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed max-w-3xl">
-              {currentManual.overview}
-            </p>
-          </div>
-        </div>
-
-        {/* Pestañas Internas del Manual */}
-        <div className="px-6 py-2 bg-slate-950/40 border-b border-slate-800/80 flex items-center gap-2 text-xs font-semibold shrink-0">
-          <button
-            onClick={() => setActiveTab('operator')}
-            className={`px-3 py-1.5 rounded-xl transition-all ${
-              activeTab === 'operator' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            1. Guía Paso a Paso (Operadores)
-          </button>
-          <button
-            onClick={() => setActiveTab('supervisor')}
-            className={`px-3 py-1.5 rounded-xl transition-all ${
-              activeTab === 'supervisor' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            2. Directrices de Supervisión
-          </button>
-          <button
-            onClick={() => setActiveTab('faq')}
-            className={`px-3 py-1.5 rounded-xl transition-all ${
-              activeTab === 'faq' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            3. Preguntas Frecuentes
-          </button>
-          <button
-            onClick={() => setActiveTab('bestPractices')}
-            className={`px-3 py-1.5 rounded-xl transition-all ${
-              activeTab === 'bestPractices' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            4. Buenas Prácticas
-          </button>
-        </div>
-
-        {/* Contenido con Scroll */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-4">
-          
-          {/* TAB 1: OPERADOR */}
-          {activeTab === 'operator' && (
-            <div className="space-y-3">
-              <h5 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                Procedimiento Operativo Paso a Paso
-              </h5>
-              <div className="space-y-2.5">
-                {currentManual.operatorSteps.map((step, idx) => (
-                  <div key={idx} className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 flex items-start gap-3 text-xs">
-                    <span className="h-6 w-6 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-400 font-mono font-bold flex items-center justify-center shrink-0">
-                      {idx + 1}
+          ) : (
+            <>
+              {/* Resumen del Módulo Seleccionado */}
+              <div className="p-6 bg-slate-950/20 border-b border-slate-800/60 shrink-0 flex items-start gap-4">
+                <div className="h-12 w-12 rounded-2xl bg-blue-950/80 border border-blue-800/60 flex items-center justify-center text-blue-400 shrink-0">
+                  <IconComponent className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-base font-extrabold text-white">{currentManual.moduleName}</h4>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                      {currentManual.badge}
                     </span>
-                    <span className="text-slate-200 mt-0.5 leading-relaxed">{step}</span>
                   </div>
-                ))}
+                  <p className="text-xs text-slate-400 leading-relaxed max-w-3xl">
+                    {currentManual.overview}
+                  </p>
+                </div>
               </div>
-            </div>
-          )}
 
-          {/* TAB 2: SUPERVISOR */}
-          {activeTab === 'supervisor' && (
-            <div className="space-y-3">
-              <h5 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                Responsabilidades y Monitoreo del Supervisor
-              </h5>
-              <div className="space-y-2.5">
-                {currentManual.supervisorGuidelines.map((guideline, idx) => (
-                  <div key={idx} className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 flex items-start gap-3 text-xs">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span className="text-slate-200 leading-relaxed">{guideline}</span>
-                  </div>
-                ))}
+              {/* Pestañas Internas del Manual */}
+              <div className="px-6 py-2 bg-slate-950/40 border-b border-slate-800/80 flex items-center gap-2 text-xs font-semibold shrink-0">
+                <button
+                  onClick={() => setActiveTab('operator')}
+                  className={`px-3 py-1.5 rounded-xl transition-all ${activeTab === 'operator' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
+                    }`}
+                >
+                  1. Guía Paso a Paso (Operadores)
+                </button>
+                <button
+                  onClick={() => setActiveTab('supervisor')}
+                  className={`px-3 py-1.5 rounded-xl transition-all ${activeTab === 'supervisor' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
+                    }`}
+                >
+                  2. Directrices de Supervisión
+                </button>
+                <button
+                  onClick={() => setActiveTab('faq')}
+                  className={`px-3 py-1.5 rounded-xl transition-all ${activeTab === 'faq' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
+                    }`}
+                >
+                  3. Preguntas Frecuentes
+                </button>
+                <button
+                  onClick={() => setActiveTab('bestPractices')}
+                  className={`px-3 py-1.5 rounded-xl transition-all ${activeTab === 'bestPractices' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
+                    }`}
+                >
+                  4. Buenas Prácticas
+                </button>
               </div>
-            </div>
-          )}
 
-          {/* TAB 3: FAQ */}
-          {activeTab === 'faq' && (
-            <div className="space-y-3">
-              <h5 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                Resolución de Dudas Frecuentes
-              </h5>
-              <div className="space-y-3">
-                {currentManual.faq.map((item, idx) => (
-                  <div key={idx} className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-1.5">
-                    <div className="flex items-center gap-2 text-xs font-bold text-cyan-300">
-                      <HelpCircle className="w-4 h-4 text-cyan-400 shrink-0" />
-                      <span>{item.q}</span>
+              {/* Contenido con Scroll */}
+              <div className="flex-1 overflow-y-auto p-6 space-y-4">
+
+                {/* TAB 1: OPERADOR */}
+                {activeTab === 'operator' && (
+                  <div className="space-y-3">
+                    <h5 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                      Procedimiento Operativo Paso a Paso
+                    </h5>
+                    <div className="space-y-2.5">
+                      {currentManual.operatorSteps.map((step, idx) => (
+                        <div key={idx} className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 flex items-start gap-3 text-xs">
+                          <span className="h-6 w-6 rounded-lg bg-blue-600/20 border border-blue-500/40 text-blue-400 font-mono font-bold flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <span className="text-slate-200 mt-0.5 leading-relaxed">{step}</span>
+                        </div>
+                      ))}
                     </div>
-                    <p className="text-xs text-slate-300 pl-6 leading-relaxed">
-                      {item.a}
-                    </p>
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
+                )}
 
-          {/* TAB 4: BUENAS PRÁCTICAS */}
-          {activeTab === 'bestPractices' && (
-            <div className="space-y-3">
-              <h5 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
-                Recomendaciones para el Máximo Rendimiento
-              </h5>
-              <div className="space-y-2.5">
-                {currentManual.bestPractices.map((bp, idx) => (
-                  <div key={idx} className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 flex items-start gap-3 text-xs">
-                    <Lightbulb className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <span className="text-slate-200 leading-relaxed">{bp}</span>
+                {/* TAB 2: SUPERVISOR */}
+                {activeTab === 'supervisor' && (
+                  <div className="space-y-3">
+                    <h5 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                      Responsabilidades y Monitoreo del Supervisor
+                    </h5>
+                    <div className="space-y-2.5">
+                      {currentManual.supervisorGuidelines.map((guideline, idx) => (
+                        <div key={idx} className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 flex items-start gap-3 text-xs">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                          <span className="text-slate-200 leading-relaxed">{guideline}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
+                )}
 
-        </div>
-        </>
-        )}
+                {/* TAB 3: FAQ */}
+                {activeTab === 'faq' && (
+                  <div className="space-y-3">
+                    <h5 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                      Resolución de Dudas Frecuentes
+                    </h5>
+                    <div className="space-y-3">
+                      {currentManual.faq.map((item, idx) => (
+                        <div key={idx} className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-1.5">
+                          <div className="flex items-center gap-2 text-xs font-bold text-cyan-300">
+                            <HelpCircle className="w-4 h-4 text-cyan-400 shrink-0" />
+                            <span>{item.q}</span>
+                          </div>
+                          <p className="text-xs text-slate-300 pl-6 leading-relaxed">
+                            {item.a}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
-        {/* Footer */}
-        <div className="px-6 py-4 bg-slate-950/80 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 shrink-0">
-          <span>Manuales actualizados a la versión institucional Nexus 2026.</span>
-          <button
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold transition-colors"
-          >
-            Cerrar Manual
-          </button>
-        </div>
-
-        </div>
-      </div>
-    </ModalPortal>
-  );
-}
+                {/* TAB 4: BUENAS PRÁCTICAS */}
+                {activeTab === 'bestPractices' && (
+                  <div className="space-y-3">
+                    <h5 className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                      Recomendaciones para el Máximo Rendimiento
+                    </h5>
+                    <div className="space-y-2.5">
+                      {currentManual.bestPractices.map((bp, idx) => (
+                        <div key={idx} className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 flex items-start gap-3 text-xs">
+                          <Lightbulb className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                          <span classNam
