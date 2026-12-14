@@ -351,6 +351,45 @@ function mapSubstitutionRow(s: any) {
   };
 }
 
+function mapDeleteRequestRow(r: any) {
+  return {
+    solicitudId: r.solicitud_id || String(r.id || ''),
+    fechaSolicitud: formatDateYmd(r.created_at),
+    coordinadorId: r.coordinador_id || '',
+    coordinadorNombre: r.coordinador_nombre || r.coordinador_id || 'Coordinador',
+    usuarioTargetId: r.usuario_target_id || '',
+    usuarioTargetNombre: r.usuario_target_nombre || r.usuario_target_id || '',
+    motivo: r.motivo || '',
+    estado: r.estado || 'Pendiente',
+    adminResolutor: r.admin_resolutor || '',
+    notaResolucion: r.nota_resolucion || '',
+  };
+}
+
+function mapScheduleRow(s: any) {
+  let slots: any[] = [];
+  if (Array.isArray(s.carga_horaria)) slots = s.carga_horaria;
+  else if (typeof s.carga_horaria === 'string') {
+    try {
+      const parsed = JSON.parse(s.carga_horaria);
+      if (Array.isArray(parsed)) slots = parsed;
+    } catch {}
+  }
+  return {
+    scheduleId: s.schedule_id || String(s.id || ''),
+    userId: s.user_id || '',
+    userName: s.user_name || s.user_id || '',
+    userAreas: s.user_areas || 'Todas',
+    imagenUrl: s.imagen_url || '',
+    cargaHoraria: slots,
+    tiempoGracia: Number(s.tiempo_gracia ?? 0),
+    estado: s.estado || 'Pendiente',
+    notaAdmin: s.nota_admin || '',
+    fechaSolicitud: formatDateYmd(s.fecha_solicitud || s.created_at),
+    fechaResolucion: formatDateYmd(s.fecha_resolucion),
+  };
+}
+
 function mapCrossRow(c: any) {
   return {
     crossId: c.cross_id || String(c.id || ''),
@@ -446,7 +485,7 @@ export async function handleAsysAction(
     case 'getAdminDashboardData_Phase2': {
       const startDate = args[0] || undefined;
       const endDate = args[1] || undefined;
-      const [dutiesRes, permRes, subRes, crossRes, auditRes, areaRes, wTypesRes, warnRes, manRes] = await Promise.all([
+      const [dutiesRes, permRes, subRes, crossRes, auditRes, areaRes, wTypesRes, warnRes, manRes, delReqRes, schedRes] = await Promise.all([
         db.from('guardias').select('*').order('fecha', { ascending: false }).limit(100),
         db.from('permisos').select('*').order('created_at', { ascending: false }).limit(200),
         db.from('suplencias').select('*').order('created_at', { ascending: false }).limit(200),
@@ -456,9 +495,12 @@ export async function handleAsysAction(
         db.from('tipos_amonestacion').select('*').order('created_at', { ascending: false }),
         db.from('amonestaciones').select('*').order('created_at', { ascending: false }).limit(200),
         db.from('solicitudes_manuales').select('*').order('created_at', { ascending: false }).limit(200),
+        db.from('solicitudes_eliminacion').select('*').order('created_at', { ascending: false }).limit(100),
+        db.from('horarios_usuarios').select('*').order('created_at', { ascending: false }).limit(200),
       ]);
 
       const hoursReport = await computeHoursReport(db, startDate, endDate);
+      const allSchedules = (schedRes.data || []).map(mapScheduleRow);
 
       return {
         duties: (dutiesRes.data || []).map(mapDutyRow),
@@ -474,7 +516,7 @@ export async function handleAsysAction(
           modulo: 'Sistema',
           detalle: a.detalle || '',
         })),
-        deleteRequests: [],
+        deleteRequests: (delReqRes.data || []).map(mapDeleteRequestRow),
         areas: (areaRes.data || []).map((a: any) => ({
           areaId: a.id_area,
           nombreArea: a.nombre_area,
@@ -501,9 +543,18 @@ export async function handleAsysAction(
           origen: 'Manual',
           estado: w.estado || 'Activa',
         })),
-        annulaciones: [],
-        schedules: [],
-        approvedSchedules: [],
+        annulaciones: (warnRes.data || [])
+          .filter((w: any) => w.estado === 'Pendiente Anulación')
+          .map((w: any) => ({
+            amonestacionId: w.amonestacion_id || String(w.id),
+            fecha: formatDateYmd(w.created_at),
+            userName: w.usuario_target_nombre || '',
+            tipoNombre: w.tipo_nombre || '',
+            descripcion: w.descripcion || '',
+            estado: w.estado,
+          })),
+        schedules: allSchedules.filter((s: any) => s.estado === 'Pendiente' || s.estado === 'Pre-Aprobado'),
+        approvedSchedules: allSchedules.filter((s: any) => s.estado === 'Aprobado'),
         manualRequests: (manRes.data || []).map((m: any) => ({
           solicitudId: m.solicitud_id || String(m.id),
           fechaSolicitud: formatDateYmd(m.fecha_solicitud || m.created_at),
@@ -571,7 +622,7 @@ export async function handleAsysAction(
       const areasFilter = hasAreasFirst ? args[0] : undefined;
       const startDate = hasAreasFirst ? (args[1] || undefined) : (args[0] || undefined);
       const endDate = hasAreasFirst ? (args[2] || undefined) : (args[1] || undefined);
-      const [dutiesRes, permRes, subRes, hoursReport, manRes, warnRes, wTypesRes, areaRes] = await Promise.all([
+      const [dutiesRes, permRes, subRes, hoursReport, manRes, warnRes, wTypesRes, areaRes, schedRes] = await Promise.all([
         db.from('guardias').select('*').order('fecha', { ascending: false }).limit(100),
         db.from('permisos').select('*').order('created_at', { ascending: false }).limit(200),
         db.from('suplencias').select('*').order('created_at', { ascending: false }).limit(200),
@@ -580,7 +631,9 @@ export async function handleAsysAction(
         db.from('amonestaciones').select('*').order('created_at', { ascending: false }).limit(200),
         db.from('tipos_amonestacion').select('*').order('created_at', { ascending: false }),
         db.from('areas_trabajo').select('*').order('nombre_area', { ascending: true }),
+        db.from('horarios_usuarios').select('*').order('created_at', { ascending: false }).limit(200),
       ]);
+      const coordSchedules = (schedRes.data || []).map(mapScheduleRow);
       return {
         duties: (dutiesRes.data || []).map(mapDutyRow),
         permissions: (permRes.data || []).map(mapPermissionRow),
@@ -600,8 +653,8 @@ export async function handleAsysAction(
           condicionAuto: t.condicion_auto || '',
           estado: t.estado || 'Activo',
         })),
-        schedules: [],
-        approvedSchedules: [],
+        schedules: coordSchedules.filter((s: any) => s.estado === 'Pendiente' || s.estado === 'Pre-Aprobado'),
+        approvedSchedules: coordSchedules.filter((s: any) => s.estado === 'Aprobado'),
         manualRequests: (manRes.data || []).map((m: any) => ({
           solicitudId: m.solicitud_id || String(m.id),
           fechaSolicitud: formatDateYmd(m.fecha_solicitud || m.created_at),
@@ -658,7 +711,7 @@ export async function handleAsysAction(
       const subOrFilter = safeAliases.flatMap((id) => [`titular_id.eq."${id}"`, `suplente_id.eq."${id}"`]).join(',');
       const crossOrFilter = safeAliases.flatMap((id) => [`usuario_1_id.eq."${id}"`, `usuario_2_id.eq."${id}"`]).join(',');
 
-      const [attendance, permRes, dutiesRes, subRes, warnRes, accessRulesRes, areasRes, crossRes] = await Promise.all([
+      const [attendance, permRes, dutiesRes, subRes, warnRes, accessRulesRes, areasRes, crossRes, userSchedRes] = await Promise.all([
         fetchAttendanceList(db, uid),
         effectiveIds.length > 1
           ? db.from('permisos').select('*').in('user_id', effectiveIds).order('created_at', { ascending: false })
@@ -675,6 +728,9 @@ export async function handleAsysAction(
         crossOrFilter
           ? db.from('cross_turnos').select('*').or(crossOrFilter).order('created_at', { ascending: false })
           : Promise.resolve({ data: [] }),
+        effectiveIds.length > 1
+          ? db.from('horarios_usuarios').select('*').in('user_id', effectiveIds).order('created_at', { ascending: false }).limit(50)
+          : db.from('horarios_usuarios').select('*').eq('user_id', uid).order('created_at', { ascending: false }).limit(50),
       ]);
       const last = attendance[0];
       const mappedSubs = (subRes.data || []).map(mapSubstitutionRow);
@@ -694,7 +750,7 @@ export async function handleAsysAction(
           nombreArea: a.nombre_area,
           creadoPor: 'Sistema',
         })),
-        schedulesHistory: [],
+        schedulesHistory: (userSchedRes?.data || []).map(mapScheduleRow),
         marketRequests: [],
         warnings: (warnRes.data || []).map((w: any) => ({
           amonestacionId: w.amonestacion_id || String(w.id),
@@ -1359,11 +1415,208 @@ export async function handleAsysAction(
       };
     }
 
-    case 'getDeleteRequests':
-    case 'getAnulacionesPendientes':
-    case 'getPendingSchedules':
-    case 'getApprovedSchedules':
-    case 'getSchedulesHistory':
+    // ── 11. SOLICITUDES DE BAJA Y HORARIOS DE USUARIOS (TABLAS 0018) ────────
+    case 'getDeleteRequests': {
+      const { data } = await db
+        .from('solicitudes_eliminacion')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(100);
+      return (data || []).map(mapDeleteRequestRow);
+    }
+
+    case 'createDeleteRequest': {
+      const d = args[0] || body;
+      const coordId = String(d.coordinadorId || sessionContext.user?.id || '').trim();
+      const targetId = String(d.usuarioTargetId || '').trim();
+      const motivo = String(d.motivo || '').trim();
+      if (!targetId || !motivo) {
+        return { success: false, message: 'Usuario objetivo y motivo son requeridos.' };
+      }
+      const [coordRow, targetRow] = await Promise.all([
+        db.from('usuarios').select('nombre_apellido, nombre, email').or(`user_id.eq."${coordId.replace(/["\\]/g, '')}",id_user.eq."${coordId.replace(/["\\]/g, '')}",email.eq."${coordId.replace(/["\\]/g, '')}"`).limit(1),
+        db.from('usuarios').select('nombre_apellido, nombre, email').or(`user_id.eq."${targetId.replace(/["\\]/g, '')}",id_user.eq."${targetId.replace(/["\\]/g, '')}",usuario.eq."${targetId.replace(/["\\]/g, '')}"`).limit(1),
+      ]);
+      const coordName = coordRow?.data?.[0]?.nombre_apellido || sessionContext.email || coordId;
+      const targetName = targetRow?.data?.[0]?.nombre_apellido || targetId;
+      const { error } = await db.from('solicitudes_eliminacion').insert({
+        solicitud_id: `BAJA-${Date.now()}`,
+        coordinador_id: coordId,
+        coordinador_nombre: coordName,
+        usuario_target_id: targetId,
+        usuario_target_nombre: targetName,
+        motivo,
+        estado: 'Pendiente',
+      });
+      return { success: !error, message: error?.message || 'Solicitud de baja enviada a Administración.' };
+    }
+
+    case 'resolveDeleteRequest': {
+      const reqId = String(args[0] || '').trim();
+      const decision = String(args[1] || 'Rechazada').trim();
+      const resolutor = String(args[2] || sessionContext.email || 'Admin').trim();
+      const nota = String(args[3] || '').trim();
+
+      const { data: reqRow } = await db
+        .from('solicitudes_eliminacion')
+        .select('*')
+        .eq('solicitud_id', reqId)
+        .maybeSingle();
+
+      const { error } = await db
+        .from('solicitudes_eliminacion')
+        .update({
+          estado: decision,
+          admin_resolutor: sessionContext.email || resolutor,
+          nota_resolucion: nota,
+          resolved_at: new Date().toISOString(),
+        })
+        .eq('solicitud_id', reqId);
+      if (error) return { success: false, message: error.message };
+
+      // Si se aprueba, desactivar usuario en usuarios
+      if (decision.toLowerCase().startsWith('aprobad') && reqRow?.usuario_target_id) {
+        const safe = String(reqRow.usuario_target_id).replace(/["\\]/g, '');
+        await db
+          .from('usuarios')
+          .update({ estado: 'Inactivo', updated_at: new Date().toISOString() })
+          .or(`user_id.eq."${safe}",id_user.eq."${safe}",usuario.eq."${safe}"`);
+      }
+
+      return {
+        success: true,
+        message: decision.toLowerCase().startsWith('aprobad')
+          ? 'Solicitud de baja aprobada y usuario desactivado.'
+          : 'Solicitud de baja rechazada.',
+      };
+    }
+
+    case 'submitUserSchedule': {
+      const p = args[0] || body;
+      const uid = String(p.userId || sessionContext.user?.id || '').trim();
+      if (!uid) return { success: false, message: 'Usuario no identificado.' };
+      let parsedSlots: any[] = [];
+      try {
+        parsedSlots = typeof p.slotsJson === 'string' ? JSON.parse(p.slotsJson) : Array.isArray(p.slotsJson) ? p.slotsJson : [];
+      } catch {
+        parsedSlots = [];
+      }
+      const safeUid = uid.replace(/["\\]/g, '');
+      const { data: uRows } = await db
+        .from('usuarios')
+        .select('nombre_apellido, nombre, areas_ids')
+        .or(`user_id.eq."${safeUid}",id_user.eq."${safeUid}",usuario.eq."${safeUid}",email.eq."${safeUid}"`)
+        .limit(1);
+      const uInfo = uRows?.[0];
+      const uName = uInfo?.nombre_apellido || uInfo?.nombre || sessionContext.email || uid;
+      const uAreas = parseAreasArray(uInfo?.areas_ids).join(', ');
+      const imgData =
+        p.base64Image && p.mimeType
+          ? String(p.base64Image).startsWith('data:')
+            ? p.base64Image
+            : `data:${p.mimeType};base64,${p.base64Image}`
+          : '';
+
+      const { error } = await db.from('horarios_usuarios').insert({
+        schedule_id: `SCH-${Date.now()}`,
+        user_id: uid,
+        user_name: uName,
+        user_areas: uAreas || 'Todas',
+        imagen_url: imgData,
+        carga_horaria: parsedSlots,
+        tiempo_gracia: 0,
+        estado: 'Pendiente',
+      });
+      return { success: !error, message: error?.message || 'Horario enviado para validación.' };
+    }
+
+    case 'getSchedulesHistory': {
+      const uid = String(args[0] || sessionContext.user?.id || '').trim();
+      if (!uid) return [];
+      const aliases = await resolveUserIdentifiers(db, uid);
+      let q = db.from('horarios_usuarios').select('*').order('created_at', { ascending: false }).limit(50);
+      q = aliases.length > 1 ? q.in('user_id', aliases) : q.eq('user_id', uid);
+      const { data } = await q;
+      return (data || []).map(mapScheduleRow);
+    }
+
+    case 'getPendingSchedules': {
+      const { data } = await db
+        .from('horarios_usuarios')
+        .select('*')
+        .in('estado', ['Pendiente', 'Pre-Aprobado'])
+        .order('created_at', { ascending: false })
+        .limit(150);
+      return (data || []).map(mapScheduleRow);
+    }
+
+    case 'getApprovedSchedules': {
+      const { data } = await db
+        .from('horarios_usuarios')
+        .select('*')
+        .eq('estado', 'Aprobado')
+        .order('fecha_resolucion', { ascending: false })
+        .limit(150);
+      return (data || []).map(mapScheduleRow);
+    }
+
+    case 'resolveSchedule': {
+      const schedId = String(args[0] || '').trim();
+      const rawDecision = String(args[1] || 'Aprobado').trim();
+      const resolutor = String(args[2] || sessionContext.email || 'Admin').trim();
+      const comment = String(args[3] || '').trim();
+      const grace = Number(args[4] ?? 0);
+      const nextEstado = rawDecision.toLowerCase().startsWith('aprobad')
+        ? 'Aprobado'
+        : rawDecision.toLowerCase().startsWith('pre')
+          ? 'Pre-Aprobado'
+          : 'Rechazado';
+
+      const { error } = await db
+        .from('horarios_usuarios')
+        .update({
+          estado: nextEstado,
+          nota_admin: comment,
+          tiempo_gracia: isNaN(grace) ? 0 : grace,
+          resolutor_id: sessionContext.email || resolutor,
+          fecha_resolucion: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('schedule_id', schedId);
+      return { success: !error, message: error?.message || `Horario marcado como ${nextEstado}.` };
+    }
+
+    case 'updateApprovedScheduleGraceAndNotes': {
+      const schedId = String(args[0] || '').trim();
+      const grace = Number(args[1] ?? 0);
+      const notes = String(args[2] || '').trim();
+      const { error } = await db
+        .from('horarios_usuarios')
+        .update({
+          tiempo_gracia: isNaN(grace) ? 0 : grace,
+          nota_admin: notes,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('schedule_id', schedId);
+      return { success: !error, message: error?.message || 'Tiempo de gracia y notas actualizados.' };
+    }
+
+    case 'getAnulacionesPendientes': {
+      const { data } = await db
+        .from('amonestaciones')
+        .select('*')
+        .eq('estado', 'Pendiente Anulación')
+        .order('created_at', { ascending: false });
+      return (data || []).map((w: any) => ({
+        amonestacionId: w.amonestacion_id || String(w.id),
+        fecha: formatDateYmd(w.created_at),
+        userName: w.usuario_target_nombre || '',
+        tipoNombre: w.tipo_nombre || '',
+        descripcion: w.descripcion || '',
+        estado: w.estado,
+      }));
+    }
+
     case 'getOpenRequests':
     case 'getUserSubstitutionInfo': {
       return [];

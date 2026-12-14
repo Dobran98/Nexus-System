@@ -58,3 +58,7 @@ Thumbs.db
 !.vscode/settings.json
 .idea/
 
+# Notas personales locales (no subir al repositorio)
+DESEOS_SISTEMA_PRIVADO.md
+
+

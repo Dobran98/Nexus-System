@@ -17,9 +17,14 @@ import type { Database } from '@intranet/database';
 // ─── Tipos ──────────────────────────────────────────────────────────────────
 
 export type UserRole =
+  | 'fundador_dev'
   | 'superadmin'
-  | 'module_admin'
+  | 'admin'
+  | 'coordinador_general'
+  | 'coordinador'
   | 'supervisor'
+  | 'analista_operador'
+  | 'module_admin'
   | 'multi_operator'
   | 'data_analyst'
   | 'auditor';
@@ -38,13 +43,17 @@ export type RbacResult =
 
 // ─── Configuración de cliente Supabase para SSR ──────────────────────────────
 
+const DEFAULT_SUPABASE_URL = 'https://pzkqjdkphcwmblbyorbr.supabase.co';
+const DEFAULT_SUPABASE_ANON_KEY =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB6a3FqZGtwaGN3bWJsYnlvcmJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5NzE1NjEsImV4cCI6MjEwOTU0NzU2MX0.g2PTG7bzasuMj5Z_UoOrBmEDkLgUTTfT-pMtcs_EgoE';
+
 export function createSupabaseMiddlewareClient(
   request: NextRequest,
   response: NextResponse
 ) {
   return createServerClient<Database>(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    process.env.NEXT_PUBLIC_SUPABASE_URL || DEFAULT_SUPABASE_URL,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY,
     {
       cookies: {
         get(name: string) {
@@ -142,23 +151,23 @@ export function hasAnyRole(session: AuthSession, roles: UserRole[]): boolean {
 }
 
 export function isSuperAdmin(session: AuthSession): boolean {
-  return session.roles.includes('superadmin');
+  return hasAnyRole(session, ['fundador_dev', 'superadmin']);
 }
 
 export function canManageCampaigns(session: AuthSession): boolean {
-  return hasAnyRole(session, ['superadmin', 'module_admin']);
+  return hasAnyRole(session, ['fundador_dev', 'superadmin', 'admin', 'coordinador_general', 'coordinador', 'supervisor', 'module_admin']);
 }
 
 export function canApproveProfileEdits(session: AuthSession): boolean {
-  return hasAnyRole(session, ['superadmin', 'supervisor']);
+  return hasAnyRole(session, ['fundador_dev', 'superadmin', 'admin', 'coordinador_general', 'coordinador', 'supervisor', 'module_admin']);
 }
 
 export function canViewAuditLogs(session: AuthSession): boolean {
-  return hasAnyRole(session, ['superadmin', 'auditor']);
+  return hasAnyRole(session, ['fundador_dev', 'superadmin', 'admin', 'coordinador_general', 'auditor']);
 }
 
 export function canBulkIngest(session: AuthSession): boolean {
-  return hasAnyRole(session, ['superadmin', 'module_admin', 'data_analyst']);
+  return hasAnyRole(session, ['fundador_dev', 'superadmin', 'admin', 'coordinador_general', 'module_admin', 'data_analyst']);
 }
 
 // ─── Middleware de Next.js ───────────────────────────────────────────────────
@@ -168,13 +177,13 @@ export function canBulkIngest(session: AuthSession): boolean {
  * Usar en middleware.ts de cada app Next.js.
  */
 export const PROTECTED_ROUTES: Record<string, UserRole[]> = {
-  '/admin/users':     ['superadmin'],
-  '/admin/devices':   ['superadmin', 'module_admin'],
-  '/admin/campaigns': ['superadmin', 'module_admin'],
-  '/admin/ingest':    ['superadmin', 'module_admin', 'data_analyst'],
-  '/admin/audit':     ['superadmin', 'auditor'],
-  '/llamadas/dialer': ['superadmin', 'module_admin', 'multi_operator'],
-  '/oriana/submit':   ['superadmin', 'data_analyst', 'multi_operator'],
-  '/asistencia':      ['superadmin', 'supervisor', 'multi_operator'],
+  '/admin/users':     ['fundador_dev', 'superadmin', 'admin', 'coordinador_general', 'module_admin'],
+  '/admin/devices':   ['fundador_dev', 'superadmin', 'admin', 'coordinador_general', 'coordinador', 'supervisor', 'module_admin'],
+  '/admin/campaigns': ['fundador_dev', 'superadmin', 'admin', 'coordinador_general', 'coordinador', 'supervisor', 'module_admin'],
+  '/admin/ingest':    ['fundador_dev', 'superadmin', 'admin', 'coordinador_general', 'module_admin', 'data_analyst'],
+  '/admin/audit':     ['fundador_dev', 'superadmin', 'admin', 'coordinador_general', 'auditor'],
+  '/llamadas/dialer': ['fundador_dev', 'superadmin', 'admin', 'coordinador_general', 'coordinador', 'supervisor', 'analista_operador', 'module_admin', 'multi_operator'],
+  '/oriana/submit':   ['fundador_dev', 'superadmin', 'admin', 'coordinador_general', 'coordinador', 'supervisor', 'analista_operador', 'data_analyst', 'multi_operator'],
+  '/asistencia':      ['fundador_dev', 'superadmin', 'admin', 'coordinador_general', 'coordinador', 'supervisor', 'analista_operador', 'multi_operator'],
 };
 
