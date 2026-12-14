@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { createSupabaseBrowserClient } from '@intranet/auth/client';
 import { ShieldCheck, ArrowRight, Lock, Mail, Building2 } from 'lucide-react';
@@ -12,21 +12,49 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('error') === 'account_suspended') {
+      setError('Su acceso al sistema ha sido suspendido por la Administración. Contacte a Coordinación.');
+    }
+  }, []);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
 
     const supabase = createSupabaseBrowserClient();
-    const { error: authError } = await supabase.auth.signInWithPassword({
+    const { data: signInData, error: authError } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
 
     if (authError) {
-      setError('Credenciales no válidas. Verifique su correo institucional y contraseña.');
+      const msgLow = String(authError.message || '').toLowerCase();
+      if (msgLow.includes('banned') || msgLow.includes('suspend')) {
+        setError('Su acceso al sistema ha sido suspendido por la Administración. Contacte a Coordinación.');
+      } else {
+        setError('Credenciales no válidas. Verifique su correo institucional y contraseña.');
+      }
       setLoading(false);
       return;
+    }
+
+    // Doble verificación de estado activo en profiles
+    if (signInData?.user?.id) {
+      try {
+        const { data: prof } = await (supabase.from('profiles') as any)
+          .select('is_active')
+          .eq('id', signInData.user.id)
+          .maybeSingle();
+        if (prof && prof.is_active === false) {
+          await supabase.auth.signOut();
+          setError('Su acceso al sistema ha sido suspendido por la Administración. Contacte a Coordinación.');
+          setLoading(false);
+          return;
+        }
+      } catch { }
     }
 
     const params = new URLSearchParams(window.location.search);
@@ -44,11 +72,11 @@ export default function LoginPage() {
       <div className="w-full max-w-5xl relative z-10 flex flex-col items-center">
         {/* ── MODAL DUAL-PANE: PORTADA LIMPIA + FORMULARIO LOGIN ── */}
         <div className="w-full bg-slate-900/90 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden backdrop-blur-xl grid grid-cols-1 lg:grid-cols-12 min-h-[500px]">
-          
+
           {/* ── PANEL IZQUIERDO: PORTADA INSTITUCIONAL LIMPIA ── */}
           <div className="hidden lg:block lg:col-span-6 relative overflow-hidden bg-slate-100 border-r border-slate-800/80">
             {/* Imagen portada completa sin textos superpuestos ni overlays pesados */}
-            <div 
+            <div
               className="absolute inset-0 bg-cover bg-center transition-transform duration-700 hover:scale-105"
               style={{ backgroundImage: `url('/images/nexus-login-logo.jpg')` }}
             />

@@ -113,6 +113,7 @@ export default function UsersManagementPage() {
   const [passwordModalUser, setPasswordModalUser] = useState<UserItem | null>(null);
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [saving, setSaving] = useState(false);
+  const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Formulario de Creación
@@ -524,27 +525,43 @@ export default function UsersManagementPage() {
     }
   };
 
-  // Toggle rápido de estado (Activar / Suspender)
+  // Toggle rápido de estado (Activar / Suspender con bloqueo inmediato de Auth y sesiones)
   const toggleUserStatus = async (u: UserItem) => {
-    const action = u.is_active ? 'suspender' : 'activar';
-    if (!confirm(`¿Desea ${action} el acceso de ${u.full_name} (${u.email})?`)) return;
+    const willActivate = !u.is_active;
+    const actionText = willActivate ? 'REACTIVAR el acceso' : 'SUSPENDER el acceso y cerrar sesiones activas';
+    if (!confirm(`¿Desea ${actionText} de ${u.full_name} (${u.email})?`)) return;
 
+    setTogglingUserId(u.id);
+    setFeedback(null);
     try {
       const res = await fetch('/api/admin/users', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: u.id,
-          isActive: !u.is_active,
+          isActive: willActivate,
         }),
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        setFeedback({ type: 'success', message: `Estado de ${u.email} actualizado a ${!u.is_active ? 'Activo' : 'Suspendido'}.` });
-        fetchUsers();
+        setFeedback({
+          type: 'success',
+          message: willActivate
+            ? `Acceso de ${u.email} REACTIVADO correctamente.`
+            : `Acceso de ${u.email} SUSPENDIDO y sesiones activas revocadas.`,
+        });
+        await fetchUsers();
+      } else {
+        setFeedback({
+          type: 'error',
+          message: data.error || 'No se pudo cambiar el estado de acceso del usuario.',
+        });
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      setFeedback({ type: 'error', message: err?.message || 'Error de conexión al actualizar estado.' });
+    } finally {
+      setTogglingUserId(null);
     }
   };
 
@@ -946,14 +963,16 @@ export default function UsersManagementPage() {
                             </button>
                             <button
                               onClick={() => toggleUserStatus(u)}
-                              title={u.is_active ? 'Suspender acceso' : 'Reactivar acceso'}
-                              className={`p-1.5 rounded-lg border transition-all ${
+                              disabled={togglingUserId === u.id}
+                              title={u.is_active ? 'Suspender acceso inmediatamente (bloquea inicio de sesión)' : 'Reactivar acceso al sistema'}
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-50 ${
                                 u.is_active 
-                                  ? 'bg-rose-950/40 hover:bg-rose-900/60 text-rose-400 border-rose-800/50' 
-                                  : 'bg-emerald-950/40 hover:bg-emerald-900/60 text-emerald-400 border-emerald-800/50'
+                                  ? 'bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border-rose-800/50' 
+                                  : 'bg-emerald-950/40 hover:bg-emerald-900/60 text-emerald-300 border-emerald-800/50'
                               }`}
                             >
                               {u.is_active ? <UserX className="w-3.5 h-3.5" /> : <UserCheck className="w-3.5 h-3.5" />}
+                              <span>{togglingUserId === u.id ? '...' : u.is_active ? 'Suspender' : 'Reactivar'}</span>
                             </button>
                           </div>
                         </td>

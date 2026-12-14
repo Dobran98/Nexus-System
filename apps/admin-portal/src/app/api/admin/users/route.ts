@@ -322,12 +322,19 @@ export async function PATCH(req: NextRequest) {
       phoneNumber,
       address,
       institucion,
-      isActive = true,
+      isActive,
       newPassword = null,
       resetCooldown = false,
       extension = null,
       areas = null,
     } = body;
+
+    const resolvedIsActive: boolean | null = isActive !== undefined && isActive !== null ? Boolean(isActive) : null;
+
+    // Evitar auto-suspensión accidental
+    if (userId === authData.user.id && resolvedIsActive === false) {
+      return NextResponse.json({ error: 'No puedes suspender tu propia cuenta activa.' }, { status: 400 });
+    }
 
     // Regla estricta de Gobierno RBAC:
     if (roleName === 'fundador_dev') {
@@ -402,20 +409,28 @@ export async function PATCH(req: NextRequest) {
                   ? 'Superadmin'
                   : trimmedSubRol;
 
+    // Proteger cuentas fundadoras contra suspensión
+    if (resolvedIsActive === false && isFounderEmail(targetAuthEmail)) {
+      return NextResponse.json(
+        { error: 'Operación denegada: No se puede suspender una cuenta de la Dirección Fundadora.' },
+        { status: 403 }
+      );
+    }
+
     const { data: result, error: rpcError } = await (supabase.rpc as any)('nexus_admin_update_user', {
       p_user_id: userId,
-      p_full_name: fullName ? fullName.trim() : null,
-      p_document_id: documentId ? documentId.trim() : null,
-      p_role_name: dbRoleName,
-      p_sub_rol: effectivePatchSubRol,
-      p_turno: turno || 'Mañana',
-      p_phone: phoneNumber ? phoneNumber.trim() : '',
-      p_address: address ? address.trim() : '',
-      p_institucion: institucion ? institucion.trim() : '',
-      p_is_active: isActive,
+      p_full_name: fullName !== undefined && fullName !== null ? String(fullName).trim() : null,
+      p_document_id: documentId !== undefined && documentId !== null ? String(documentId).trim() : null,
+      p_role_name: dbRoleName || null,
+      p_sub_rol: effectivePatchSubRol || null,
+      p_turno: turno !== undefined && turno !== null ? String(turno).trim() : null,
+      p_phone: phoneNumber !== undefined && phoneNumber !== null ? String(phoneNumber).trim() : null,
+      p_address: address !== undefined && address !== null ? String(address).trim() : null,
+      p_institucion: institucion !== undefined && institucion !== null ? String(institucion).trim() : null,
+      p_is_active: resolvedIsActive,
       p_new_password: newPassword && newPassword.trim().length >= 6 ? newPassword.trim() : null,
       p_reset_cooldown: !!resetCooldown,
-      p_extension: extension ? extension.trim() : null,
+      p_extension: extension !== undefined && extension !== null ? String(extension).trim() : null,
       p_areas: areas ? areas : null,
     });
 

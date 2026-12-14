@@ -23,6 +23,13 @@ export async function GET() {
       .eq('id', authUser.id)
       .maybeSingle();
 
+    if (profile && profile.is_active === false) {
+      return NextResponse.json(
+        { authenticated: false, suspended: true, message: 'Tu acceso ha sido suspendido por la Administración.' },
+        { status: 403 }
+      );
+    }
+
     // 2. Obtener roles consolidados (user_roles + fallback legacy usuarios + fundador)
     const rbac = await getUserRbacContext(supabase, authUser);
     const roleNames: string[] = [...rbac.roleNames];

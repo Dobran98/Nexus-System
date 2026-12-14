@@ -67,6 +67,32 @@ export async function middleware(request: NextRequest) {
 
     const { data: { user } } = await supabase.auth.getUser();
 
+    // Si hay usuario autenticado, validar que su cuenta no esté suspendida (is_active = false)
+    if (user) {
+      try {
+        const { data: prof } = await (supabase.from('profiles') as any)
+          .select('is_active')
+          .eq('id', user.id)
+          .maybeSingle();
+
+        if (prof && prof.is_active === false) {
+          await supabase.auth.signOut();
+          if (pathname.startsWith('/api/')) {
+            return NextResponse.json(
+              { error: 'Cuenta suspendida', message: 'Tu acceso al sistema ha sido suspendido por la Administración.' },
+              { status: 403 }
+            );
+          }
+          const suspendedUrl = new URL('/login?error=account_suspended', request.url);
+          const redirectResp = NextResponse.redirect(suspendedUrl);
+          response.cookies.getAll().forEach((c) => redirectResp.cookies.set(c));
+          return redirectResp;
+        }
+      } catch {
+        // Ignorar fallo transitorio de lectura de perfil en middleware
+      }
+    }
+
     // Para rutas mixtas (ASYS/Briana/Oriana), refrescar cookie y dejar pasar sin bloquear APK/SSO
     if (isSoftAuthPath) {
       return response;
