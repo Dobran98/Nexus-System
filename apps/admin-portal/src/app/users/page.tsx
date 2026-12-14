@@ -888,14 +888,36 @@ export default function UsersManagementPage() {
           sinSalida: number;
           enTurno: number;
           totalDias: number;
+          weeklyVenues: Map<string, string>;
         }
       > = {};
+
+      const weeklyMatrixMap: Record<
+        string,
+        {
+          semanaInicio: string;
+          semana: string;
+          name: string;
+          sedeSemanal: string;
+          horarioSemanal: string;
+          presentes: number;
+          ausentes: number;
+          retardos: number;
+          sinSalida: number;
+        }
+      > = {};
+
       reportRows.forEach((r: any) => {
         const key = String(r.name || 'Operador');
+        const semKey = String(r.semanaInicio || r.date || '');
+        const semLabel = String(r.semana || semKey);
+        const sedeLbl = String(r.sedeSemanal || r.institucion || 'Esequibo');
+        const horLbl = String(r.horarioSemanal || '—');
+
         if (!summaryMap[key]) {
           summaryMap[key] = {
             name: key,
-            institucion: r.institucion || 'Sede Central',
+            institucion: sedeLbl,
             turno: r.turno || 'Mañana',
             presentes: 0,
             ausentes: 0,
@@ -903,24 +925,47 @@ export default function UsersManagementPage() {
             sinSalida: 0,
             enTurno: 0,
             totalDias: 0,
+            weeklyVenues: new Map<string, string>(),
           };
         }
         summaryMap[key].totalDias++;
+        if (semLabel) summaryMap[key].weeklyVenues.set(semLabel, sedeLbl);
+
+        const wmKey = `${semKey}__${key}`;
+        if (!weeklyMatrixMap[wmKey]) {
+          weeklyMatrixMap[wmKey] = {
+            semanaInicio: semKey,
+            semana: semLabel,
+            name: key,
+            sedeSemanal: sedeLbl,
+            horarioSemanal: horLbl,
+            presentes: 0,
+            ausentes: 0,
+            retardos: 0,
+            sinSalida: 0,
+          };
+        }
+
         const st = String(r.status || '');
         const com = String(r.comentarios || '').toLowerCase();
         if (com.includes('retardo')) {
           summaryMap[key].retardos++;
+          weeklyMatrixMap[wmKey].retardos++;
         }
         if (st.startsWith('Sin Salida')) {
           summaryMap[key].presentes++;
           summaryMap[key].sinSalida++;
+          weeklyMatrixMap[wmKey].presentes++;
+          weeklyMatrixMap[wmKey].sinSalida++;
         } else if (st.startsWith('Presente')) {
           summaryMap[key].presentes++;
+          weeklyMatrixMap[wmKey].presentes++;
           if (st.includes('En turno') || (r.horaEntrada && !r.horaSalida)) {
             summaryMap[key].enTurno++;
           }
         } else if (st === 'Ausente') {
           summaryMap[key].ausentes++;
+          weeklyMatrixMap[wmKey].ausentes++;
         }
       });
 
@@ -928,7 +973,9 @@ export default function UsersManagementPage() {
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((s) => ({
           name: s.name,
-          institucion: s.institucion,
+          sedesPorSemana: Array.from(s.weeklyVenues.entries())
+            .map(([sem, sede]) => `${sem}: ${sede}`)
+            .join(' | '),
           turno: s.turno,
           presentes: s.presentes,
           ausentes: s.ausentes,
@@ -938,15 +985,20 @@ export default function UsersManagementPage() {
           pct: s.totalDias > 0 ? `${Math.round((s.presentes / s.totalDias) * 100)}%` : '0%',
         }));
 
+      const weeklyMatrixRows = Object.values(weeklyMatrixMap).sort(
+        (a, b) => a.semanaInicio.localeCompare(b.semanaInicio) || a.name.localeCompare(b.name)
+      );
+
       downloadXlsxWorkbook(`Asistencia_ASYS_${label}.xlsx`, [
         {
           name: 'Asistencia Detallada',
           columns: [
-            { key: 'date', header: 'Fecha', width: 14 },
-            { key: 'tipoDia', header: 'Tipo de Día', width: 24 },
+            { key: 'date', header: 'Fecha', width: 13 },
+            { key: 'semana', header: 'Semana', width: 26 },
             { key: 'name', header: 'Operador / Analista', width: 28 },
-            { key: 'institucion', header: 'Institución / Sede', width: 22 },
-            { key: 'turno', header: 'Turno', width: 14 },
+            { key: 'sedeSemanal', header: 'Sede Semanal (Esequibo / VP)', width: 26 },
+            { key: 'horarioSemanal', header: 'Horario Oficial', width: 16 },
+            { key: 'tipoDia', header: 'Tipo de Día', width: 24 },
             { key: 'horaEntrada', header: 'Hora Entrada (VET)', width: 18 },
             { key: 'horaSalida', header: 'Hora Salida (VET)', width: 18 },
             { key: 'status', header: 'Estado', width: 22 },
@@ -955,11 +1007,25 @@ export default function UsersManagementPage() {
           rows: reportRows,
         },
         {
+          name: 'Ubicación por Semana',
+          columns: [
+            { key: 'semana', header: 'Semana', width: 28 },
+            { key: 'name', header: 'Operador / Analista', width: 28 },
+            { key: 'sedeSemanal', header: 'Sede Asignada (Esequibo / VP)', width: 28 },
+            { key: 'horarioSemanal', header: 'Horario Oficial', width: 18 },
+            { key: 'presentes', header: 'Días Presente', width: 15 },
+            { key: 'ausentes', header: 'Días Ausente', width: 15 },
+            { key: 'retardos', header: 'Retardos', width: 12 },
+            { key: 'sinSalida', header: 'Sin Salida (Pend. Reg.)', width: 22 },
+          ],
+          rows: weeklyMatrixRows,
+        },
+        {
           name: 'Resumen por Operador',
           columns: [
             { key: 'name', header: 'Operador / Analista', width: 28 },
-            { key: 'institucion', header: 'Institución / Sede', width: 22 },
-            { key: 'turno', header: 'Turno', width: 14 },
+            { key: 'sedesPorSemana', header: 'Ubicación por Semana (Esequibo / VP)', width: 46 },
+            { key: 'turno', header: 'Turno Base', width: 14 },
             { key: 'presentes', header: 'Días Presente', width: 15 },
             { key: 'ausentes', header: 'Días Ausente', width: 15 },
             { key: 'retardos', header: 'Retardos', width: 12 },

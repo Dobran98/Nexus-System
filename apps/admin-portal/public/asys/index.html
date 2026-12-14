@@ -3442,6 +3442,9 @@ document.addEventListener("DOMContentLoaded", function() {
                 data: reportData, 
                 columns:[ 
                     { data: 'date', title: 'Fecha' }, 
+                    { data: 'semana', title: 'Semana' }, 
+                    { data: 'sedeSemanal', title: 'Sede Semanal (Esequibo / VP)' }, 
+                    { data: 'horarioSemanal', title: 'Horario Oficial' }, 
                     { data: 'tipoDia', title: 'Tipo de Día' }, 
                     { data: 'horaEntrada', title: 'Entrada' }, 
                     { data: 'horaSalida', title: 'Salida' }, 
@@ -7672,6 +7675,9 @@ function generateXLSXReport(reportData) {
     
     appendSheetFromArray(reportData.entradasSalidas || [], "Entradas y Salidas", {
         date: "Fecha",
+        semana: "Semana",
+        sedeSemanal: "Sede Semanal (Esequibo / VP)",
+        horarioSemanal: "Horario Oficial",
         tipoDia: "Tipo de Día",
         name: "Operador",
         institucion: "Institución",
@@ -7680,6 +7686,32 @@ function generateXLSXReport(reportData) {
         horaSalida: "Hora Salida",
         status: "Estado",
         comentarios: "Comentarios"
+    });
+
+    const weeklyVenueRowsMap = {};
+    (reportData.entradasSalidas || []).forEach(function(row) {
+        const k = (row.semanaInicio || row.semana || '') + '__' + (row.name || '');
+        if (!weeklyVenueRowsMap[k]) {
+            weeklyVenueRowsMap[k] = {
+                semana: row.semana || '',
+                name: row.name || '',
+                sedeSemanal: row.sedeSemanal || row.institucion || '',
+                horarioSemanal: row.horarioSemanal || '',
+                presentes: 0,
+                ausentes: 0
+            };
+        }
+        const st = String(row.status || '');
+        if (st.indexOf('Presente') === 0 || st.indexOf('Sin Salida') === 0) weeklyVenueRowsMap[k].presentes++;
+        else if (st === 'Ausente') weeklyVenueRowsMap[k].ausentes++;
+    });
+    appendSheetFromArray(Object.values(weeklyVenueRowsMap), "Ubicación por Semana", {
+        semana: "Semana",
+        name: "Operador",
+        sedeSemanal: "Sede Asignada (Esequibo / VP)",
+        horarioSemanal: "Horario Oficial",
+        presentes: "Días Presente",
+        ausentes: "Días Ausente"
     });
     
     appendSheetFromArray(reportData.amonestaciones.detalle, "Amonestaciones", {

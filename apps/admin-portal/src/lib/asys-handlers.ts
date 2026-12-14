@@ -432,6 +432,37 @@ function getDayOfWeekFromYmd(ymd: string): number {
   return Number.isNaN(d.getTime()) ? -1 : d.getUTCDay();
 }
 
+function getMondayOfYmd(ymd: string): string {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return ymd;
+  const dow = d.getUTCDay();
+  d.setUTCDate(d.getUTCDate() + (dow === 0 ? -6 : 1 - dow));
+  return d.toISOString().slice(0, 10);
+}
+
+function formatWeekRangeLabel(mondayYmd: string): string {
+  const d = new Date(`${mondayYmd}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return mondayYmd;
+  const fri = new Date(d);
+  fri.setUTCDate(fri.getUTCDate() + 4);
+  const fmt = (ymd: string) => {
+    const [y, m, day] = ymd.split('-');
+    return `${day}/${m}/${y}`;
+  };
+  return `Sem. ${fmt(mondayYmd)} - ${fmt(fri.toISOString().slice(0, 10))}`;
+}
+
+function inferDefaultVenueLabel(institucion?: any, turno?: any): { sede: string; horario: string } {
+  const combined = `${institucion || ''} ${turno || ''}`.toLowerCase();
+  if (combined.includes('vicepresidencia') || /\bvp\b/.test(combined) || combined.includes('completo') || combined.includes('mixto')) {
+    return { sede: 'VP (Vicepresidencia)', horario: '08:00 - 18:00' };
+  }
+  if (combined.includes('esequibo') || combined.includes('diurn') || combined.includes('mañ') || combined.includes('manana')) {
+    return { sede: 'Esequibo', horario: '09:00 - 16:00' };
+  }
+  return { sede: String(institucion || 'Esequibo'), horario: '09:00 - 16:00' };
+}
+
 function normalizeShiftLabel(raw: any): string {
   const s = String(raw || '').trim().toLowerCase();
   if (s.includes('mañ') || s.includes('man') || s.includes('diurn')) return 'mañana';
@@ -632,7 +663,9 @@ async function computeCompleteAttendanceReport(
   const dates = enumerateYmdRange(start, end);
   if (dates.length === 0) return [];
 
-  const [users, attRes, dutiesRes, permRes, subRes] = await Promise.all([
+  const uniqueMondays = Array.from(new Set(dates.map((d) => getMondayOfYmd(d)).filter(Boolean)));
+
+  const [users, attRes, dutiesRes, permRes, subRes, weeklyRes] = await Promise.all([
     fetchUsersList(db, isSuperAdminCaller),
     db
       .from('asistencias')
@@ -643,7 +676,21 @@ async function computeCompleteAttendanceReport(
     db.from('guardias').select('*').gte('fecha', start).lte('fecha', end),
     db.from('permisos').select('*'),
     db.from('suplencias').select('*'),
+    uniqueMondays.length > 0
+      ? db
+          .from('asys_distribucion_semanal')
+          .select('semana_inicio, user_id, sede_codigo, area_nombre, hora_entrada, hora_salida')
+          .in('semana_inicio', uniqueMondays)
+      : Promise.resolve({ data: [] }),
   ]);
+
+  // Mapear ubicación semanal oficial (Esequibo / VP / Área) por canonicalUserId__weekMonday
+  const weeklyVenueMap = new Map<string, { sede_codigo: string; area_nombre?: string; hora_entrada?: string; hora_salida?: string }>();
+  (weeklyRes?.data || []).forEach((w: any) => {
+    if (w?.user_id && w?.semana_inicio) {
+      weeklyVenueMap.set(`${String(w.user_id).toLowerCase()}__${String(w.semana_inicio).slice(0, 10)}`, w);
+    }
+  });
 
   // Reportes Excel de asistencia: EXCLUSIVAMENTE Operadores / Analistas-Operadores
   const activeUsers = users.filter(
@@ -742,6 +789,10 @@ async function computeCompleteAttendanceReport(
 
   const report: Array<{
     date: string;
+    semanaInicio: string;
+    semana: string;
+    sedeSemanal: string;
+    horarioSemanal: string;
     tipoDia: string;
     horaEntrada: string;
     horaSalida: string;
@@ -819,13 +870,45 @@ async function computeCompleteAttendanceReport(
         status = 'Feriado';
       }
 
+      const weekMonday = getMondayOfYmd(dateStr);
+      const semanaLabel = formatWeekRangeLabel(weekMonday);
+      const wkAssign = weeklyVenueMap.get(`${String(userId).toLowerCase()}__${weekMonday}`);
+      let sedeSemanal: string;
+      let horarioSemanal: string;
+      let resolvedInstitucion = user.institucion || 'Sede Central';
+
+      if (wkAssign?.sede_codigo) {
+        const code = String(wkAssign.sede_codigo).toUpperCase();
+        if (code === 'ESEQUIBO') {
+          sedeSemanal = 'Esequibo';
+          horarioSemanal = `${wkAssign.hora_entrada || '09:00'} - ${wkAssign.hora_salida || '16:00'}`;
+          resolvedInstitucion = 'Esequibo (9:00 AM - 4:00 PM)';
+        } else if (code === 'VICEPRESIDENCIA') {
+          sedeSemanal = 'VP (Vicepresidencia)';
+          horarioSemanal = `${wkAssign.hora_entrada || '08:00'} - ${wkAssign.hora_salida || '18:00'}`;
+          resolvedInstitucion = 'Vicepresidencia (8:00 AM - 6:00 PM)';
+        } else {
+          sedeSemanal = wkAssign.area_nombre || code;
+          horarioSemanal = `${wkAssign.hora_entrada || '09:00'} - ${wkAssign.hora_salida || '16:00'}`;
+          resolvedInstitucion = wkAssign.area_nombre || code;
+        }
+      } else {
+        const inferred = inferDefaultVenueLabel(user.institucion, user.turno);
+        sedeSemanal = inferred.sede;
+        horarioSemanal = inferred.horario;
+      }
+
       report.push({
         date: dateStr,
+        semanaInicio: weekMonday,
+        semana: semanaLabel,
+        sedeSemanal,
+        horarioSemanal,
         tipoDia: duty ? duty.categoria || 'Guardia' : 'Día Laborable Normal (L-V)',
         horaEntrada,
         horaSalida,
         name: user.name || userId,
-        institucion: user.institucion || 'Sede Central',
+        institucion: resolvedInstitucion,
         turno: user.turno || 'N/A',
         status,
         comentarios,
