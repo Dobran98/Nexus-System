@@ -15,9 +15,11 @@ import {
   LayoutGrid,
   ShieldAlert,
   Sparkles,
-  Power
+  Power,
+  BookOpen,
+  Link2
 } from 'lucide-react';
-import type { ModalPermission, ModuleFlag, NexusRoleKey } from '@/lib/moduleFlags';
+import type { ManualPermission, ModalPermission, ModuleFlag, NexusRoleKey } from '@/lib/moduleFlags';
 
 interface RoleOption {
   key: NexusRoleKey;
@@ -32,9 +34,10 @@ interface ModuleGovernanceModalProps {
 }
 
 export function ModuleGovernanceModal({ isOpen, onClose, isFundadorDev }: ModuleGovernanceModalProps) {
-  const [activeTab, setActiveTab] = useState<'modules' | 'modals'>('modules');
+  const [activeTab, setActiveTab] = useState<'modules' | 'modals' | 'manuals'>('modules');
   const [flags, setFlags] = useState<Record<string, ModuleFlag>>({});
   const [modals, setModals] = useState<Record<string, ModalPermission>>({});
+  const [manuals, setManuals] = useState<Record<string, ManualPermission>>({});
   const [roles, setRoles] = useState<RoleOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -47,6 +50,7 @@ export function ModuleGovernanceModal({ isOpen, onClose, isFundadorDev }: Module
       const data = await res.json();
       if (data.flags) setFlags(data.flags);
       if (data.modals) setModals(data.modals);
+      if (data.manuals) setManuals(data.manuals);
       if (data.roles) setRoles(data.roles);
     } catch (err) {
       console.error('Error fetching module governance:', err);
@@ -132,6 +136,41 @@ export function ModuleGovernanceModal({ isOpen, onClose, isFundadorDev }: Module
     }
   };
 
+  const updateManualConfig = async (
+    manualId: string,
+    patch: Partial<Pick<ManualPermission, 'enabled' | 'syncWithTarget' | 'onlyFounderDev' | 'allowedRoles'>>
+  ) => {
+    const current = manuals[manualId];
+    if (!current) return;
+    try {
+      setSavingId(manualId);
+      setFeedback(null);
+      const res = await fetch('/api/admin/module-flags', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'manual',
+          manualId,
+          enabled: patch.enabled ?? current.enabled,
+          syncWithTarget: patch.syncWithTarget ?? current.syncWithTarget,
+          onlyFounderDev: patch.onlyFounderDev ?? current.onlyFounderDev,
+          allowedRoles: patch.allowedRoles ?? current.allowedRoles,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setFeedback({ text: data.message, type: 'success' });
+        if (data.manuals) setManuals(data.manuals);
+      } else {
+        setFeedback({ text: data.error || 'Error al actualizar visibilidad del manual', type: 'error' });
+      }
+    } catch (err: any) {
+      setFeedback({ text: err.message || 'Error de red', type: 'error' });
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   const applyPresetAsysOriana = async () => {
     try {
       setSavingId('preset');
@@ -146,6 +185,7 @@ export function ModuleGovernanceModal({ isOpen, onClose, isFundadorDev }: Module
         setFeedback({ text: data.message, type: 'success' });
         if (data.flags) setFlags(data.flags);
         if (data.modals) setModals(data.modals);
+        if (data.manuals) setManuals(data.manuals);
       } else {
         setFeedback({ text: data.error || 'Error aplicando preset', type: 'error' });
       }
@@ -220,6 +260,17 @@ export function ModuleGovernanceModal({ isOpen, onClose, isFundadorDev }: Module
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
                 <span>Permisos de Modales ({Object.keys(modals).length})</span>
+              </button>
+              <button
+                onClick={() => setActiveTab('manuals')}
+                className={`px-3.5 py-1.5 rounded-xl flex items-center gap-1.5 cursor-pointer transition-all ${
+                  activeTab === 'manuals'
+                    ? 'bg-sky-600 text-white font-black shadow-md'
+                    : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Manuales ({Object.keys(manuals).length})</span>
               </button>
             </div>
 
@@ -381,7 +432,7 @@ export function ModuleGovernanceModal({ isOpen, onClose, isFundadorDev }: Module
                   </div>
                 );
               })
-            ) : (
+            ) : activeTab === 'modals' ? (
               Object.values(modals).map((modalCfg) => {
                 const isSaving = savingId === modalCfg.id;
                 const isFounderLocked = Boolean(modalCfg.onlyFounderDev);
@@ -469,6 +520,137 @@ export function ModuleGovernanceModal({ isOpen, onClose, isFundadorDev }: Module
                                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-all ${
                                   checked
                                     ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200'
+                                    : 'bg-slate-900 border-slate-800 text-slate-500 hover:text-slate-300'
+                                }`}
+                              >
+                                {checked ? '✓ ' : ''}{r.label}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            ) : (
+              Object.values(manuals).map((manualCfg) => {
+                const isSaving = savingId === manualCfg.id;
+                const isFounderLocked = Boolean(manualCfg.onlyFounderDev);
+                const linkedTarget = manualCfg.linkedModuleId
+                  ? `módulo ${manualCfg.linkedModuleId.toUpperCase()}`
+                  : manualCfg.linkedModalId
+                  ? `modal ${manualCfg.linkedModalId}`
+                  : null;
+                return (
+                  <div
+                    key={manualCfg.id}
+                    className={`p-4 rounded-2xl border space-y-3 transition-all ${
+                      !manualCfg.enabled
+                        ? 'bg-rose-950/15 border-rose-800/40'
+                        : isFounderLocked
+                        ? 'bg-amber-950/15 border-amber-700/50'
+                        : 'bg-slate-950/60 border-slate-800/80'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-white">{manualCfg.name}</span>
+                          {!manualCfg.enabled && (
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-700 font-bold">
+                              OCULTO
+                            </span>
+                          )}
+                          {manualCfg.enabled && manualCfg.syncWithTarget && linkedTarget && (
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-sky-950/80 text-sky-300 border border-sky-800/80 font-bold">
+                              AUTO · {linkedTarget}
+                            </span>
+                          )}
+                          {isFounderLocked && manualCfg.enabled && (
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-950 text-amber-300 border border-amber-700 font-bold">
+                              SOLO DEV / FUNDADOR
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-0.5">{manualCfg.description}</p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {linkedTarget && (
+                          <button
+                            type="button"
+                            disabled={isSaving || !manualCfg.enabled}
+                            onClick={() =>
+                              updateManualConfig(manualCfg.id, { syncWithTarget: !manualCfg.syncWithTarget })
+                            }
+                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 border cursor-pointer transition-all disabled:opacity-50 ${
+                              manualCfg.syncWithTarget
+                                ? 'bg-sky-950/70 border-sky-700 text-sky-300 hover:bg-sky-900/70'
+                                : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                            }`}
+                            title="Si está activo, el usuario solo ve este manual si también tiene permiso para ver su módulo/modal asociado"
+                          >
+                            <Link2 className="w-3.5 h-3.5" />
+                            <span>{manualCfg.syncWithTarget ? 'Sincronizado' : 'Independiente'}</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => updateManualConfig(manualCfg.id, { enabled: !manualCfg.enabled })}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border cursor-pointer ${
+                            manualCfg.enabled
+                              ? 'bg-emerald-950/70 border-emerald-700 text-emerald-300 hover:bg-emerald-900/70'
+                              : 'bg-rose-950/70 border-rose-700 text-rose-300 hover:bg-rose-900/70'
+                          }`}
+                        >
+                          <Power className="w-3.5 h-3.5" />
+                          <span>{manualCfg.enabled ? 'Visible' : 'Oculto Global'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {manualCfg.enabled && (
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/70">
+                        <span className="text-[10px] font-mono uppercase text-slate-400 mr-1">
+                          Pueden leer este manual:
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() =>
+                            updateManualConfig(manualCfg.id, {
+                              onlyFounderDev: !isFounderLocked,
+                              allowedRoles: !isFounderLocked ? ['fundador_dev'] : manualCfg.allowedRoles,
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer flex items-center gap-1 ${
+                            isFounderLocked
+                              ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                              : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          <ShieldAlert className="w-3 h-3" />
+                          <span>Solo Fundador Dev</span>
+                        </button>
+
+                        {!isFounderLocked &&
+                          editableRoles.map((r) => {
+                            const checked = (manualCfg.allowedRoles || []).includes(r.key);
+                            return (
+                              <button
+                                key={r.key}
+                                type="button"
+                                disabled={isSaving}
+                                onClick={() =>
+                                  updateManualConfig(manualCfg.id, {
+                                    allowedRoles: toggleRoleInList(manualCfg.allowedRoles, r.key),
+                                  })
+                                }
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-all ${
+                                  checked
+                                    ? 'bg-sky-600/25 border-sky-500 text-sky-200'
                                     : 'bg-slate-900 border-slate-800 text-slate-500 hover:text-slate-300'
                                 }`}
                               >

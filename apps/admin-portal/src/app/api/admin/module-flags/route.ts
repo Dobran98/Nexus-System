@@ -6,7 +6,7 @@ import {
   saveGovernanceConfigAsync,
   NexusRoleKey,
 } from '@/lib/moduleFlags';
-import { canAccessModal, getUserRbacContext } from '@/lib/rbac';
+import { canAccessModal, getAllowedManualIds, getUserRbacContext } from '@/lib/rbac';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +22,7 @@ export async function GET() {
 
     const governance = await getGovernanceConfigAsync(supabase);
     const allowedModals: Record<string, boolean> = {};
+    let allowedManuals: string[] = [];
 
     if (authData?.user) {
       const rbac = await getUserRbacContext(supabase, authData.user);
@@ -31,14 +32,17 @@ export async function GET() {
       for (const modalId of Object.keys(governance.modals || {})) {
         allowedModals[modalId] = canAccessModal(modalId, rbac, governance);
       }
+      allowedManuals = getAllowedManualIds(rbac, governance);
     }
 
     return NextResponse.json({
       success: true,
       flags: governance.modules,
       modals: governance.modals,
+      manuals: governance.manuals,
       roles: ALL_NEXUS_ROLES,
       allowed_modals: allowedModals,
+      allowed_manuals: allowedManuals,
       can_edit: canEdit,
       is_fundador_dev: isFundadorDev,
       is_super_admin: isSuperAdmin,
@@ -118,17 +122,60 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const saved = await saveGovernanceConfigAsync({ modules: nextModules, modals: governance.modals }, actor, supabase);
+      const saved = await saveGovernanceConfigAsync(
+        { modules: nextModules, modals: governance.modals, manuals: governance.manuals },
+        actor,
+        supabase
+      );
       return NextResponse.json({
         success: true,
         persistedInDb: saved.persistedInDb,
-        message: 'Operación configurada: solo ASYS y Oriana visibles para operadores; módulos internos restringidos a Fundador Dev.',
+        message: 'Operación configurada: solo ASYS y Oriana visibles para operadores (módulos y manuales sincronizados).',
         flags: saved.config.modules,
         modals: saved.config.modals,
+        manuals: saved.config.manuals,
       });
     }
 
-    // 2. Actualizar Permisos de un Modal
+    // 2. Actualizar Permisos de un Manual
+    if (body.type === 'manual') {
+      const { manualId, enabled, syncWithTarget, onlyFounderDev, allowedRoles } = body;
+      const existing = governance.manuals?.[manualId];
+      if (!existing) {
+        return NextResponse.json({ error: 'Manual no encontrado' }, { status: 404 });
+      }
+
+      const nextRoles: NexusRoleKey[] = Array.isArray(allowedRoles)
+        ? (Array.from(new Set(['fundador_dev', ...allowedRoles])) as NexusRoleKey[])
+        : existing.allowedRoles;
+
+      const updatedManual = {
+        ...existing,
+        enabled: enabled !== undefined ? Boolean(enabled) : existing.enabled,
+        syncWithTarget: syncWithTarget !== undefined ? Boolean(syncWithTarget) : existing.syncWithTarget,
+        onlyFounderDev: onlyFounderDev !== undefined ? Boolean(onlyFounderDev) : existing.onlyFounderDev,
+        allowedRoles: nextRoles,
+        updated_by: actor,
+        updated_at: nowIso,
+      };
+
+      const nextGov = {
+        modules: governance.modules,
+        modals: governance.modals,
+        manuals: { ...governance.manuals, [manualId]: updatedManual },
+      };
+
+      const saved = await saveGovernanceConfigAsync(nextGov, actor, supabase);
+      return NextResponse.json({
+        success: true,
+        persistedInDb: saved.persistedInDb,
+        message: `Visibilidad de "${updatedManual.name}" actualizada.`,
+        manual: updatedManual,
+        manuals: saved.config.manuals,
+      });
+    }
+
+    // 3. Actualizar Permisos de un Modal
     if (body.type === 'modal') {
       const { modalId, enabled, onlyFounderDev, allowedRoles } = body;
       const existing = governance.modals[modalId];
@@ -152,6 +199,7 @@ export async function POST(req: NextRequest) {
       const nextGov = {
         modules: governance.modules,
         modals: { ...governance.modals, [modalId]: updatedModal },
+        manuals: governance.manuals,
       };
 
       const saved = await saveGovernanceConfigAsync(nextGov, actor, supabase);
@@ -164,7 +212,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 3. Actualizar Módulo
+    // 4. Actualizar Módulo
     const { moduleId, status, onlyFounderDev, allowedRoles, message } = body;
     const existingMod = governance.modules[moduleId];
     if (!existingMod) {
@@ -199,6 +247,7 @@ export async function POST(req: NextRequest) {
     const nextGov = {
       modules: { ...governance.modules, [moduleId]: updatedMod },
       modals: governance.modals,
+      manuals: governance.manuals,
     };
 
     const saved = await saveGovernanceConfigAsync(nextGov, actor, supabase);

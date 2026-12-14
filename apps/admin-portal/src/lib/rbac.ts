@@ -2,10 +2,12 @@ import { createClient } from '@supabase/supabase-js';
 import {
   ALL_NEXUS_ROLES,
   DEFAULT_FLAGS,
+  DEFAULT_MANUAL_PERMISSIONS,
   DEFAULT_MODAL_PERMISSIONS,
   getGovernanceConfigAsync,
   getModuleFlags,
   GovernanceConfig,
+  ManualPermission,
   ModalPermission,
   ModuleFlag,
   NexusRoleKey,
@@ -250,4 +252,54 @@ export function canAccessModal(
   }
 
   return false;
+}
+
+export function canAccessManual(
+  manualId: string,
+  rbac: UserRbacContext,
+  governance?: GovernanceConfig
+): boolean {
+  const manualCfg: ManualPermission | undefined =
+    governance?.manuals?.[manualId] || DEFAULT_MANUAL_PERMISSIONS[manualId];
+
+  if (!manualCfg || !manualCfg.enabled) {
+    return false;
+  }
+
+  if (rbac.isFundadorDev) {
+    return true;
+  }
+
+  if (manualCfg.onlyFounderDev) {
+    return false;
+  }
+
+  // Si está sincronizado con su módulo o modal asociado, hereda su visibilidad efectiva
+  if (manualCfg.syncWithTarget) {
+    if (manualCfg.linkedModuleId) {
+      const modAccess = checkModuleAccess(manualCfg.linkedModuleId, rbac, governance);
+      if (!modAccess.allowed) {
+        return false;
+      }
+    }
+    if (manualCfg.linkedModalId) {
+      if (!canAccessModal(manualCfg.linkedModalId, rbac, governance)) {
+        return false;
+      }
+    }
+  }
+
+  if (Array.isArray(manualCfg.allowedRoles) && manualCfg.allowedRoles.length > 0) {
+    return rbac.normalizedRoles.some((r) => manualCfg.allowedRoles.includes(r));
+  }
+
+  return false;
+}
+
+export function getAllowedManualIds(
+  rbac: UserRbacContext,
+  governance?: GovernanceConfig
+): string[] {
+  const keys = Object.keys(governance?.manuals || DEFAULT_MANUAL_PERMISSIONS);
+  return keys.filter((id) => canAccessManual(id, rbac, governance));
 }

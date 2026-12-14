@@ -15,7 +15,9 @@ import {
   Vote,
   Compass,
   ClipboardList,
-  ShieldCheck
+  ShieldCheck,
+  RefreshCw,
+  Lock
 } from 'lucide-react';
 
 export interface ManualContent {
@@ -238,18 +240,54 @@ interface ModuleManualModalProps {
 export function ModuleManualModal({ isOpen, onClose, initialModuleId = 'asys' }: ModuleManualModalProps) {
   const [selectedModuleId, setSelectedModuleId] = useState<string>(initialModuleId);
   const [activeTab, setActiveTab] = useState<'operator' | 'supervisor' | 'faq' | 'bestPractices'>('operator');
+  const [allowedManualIds, setAllowedManualIds] = useState<string[] | null>(null);
+  const [loadingPermissions, setLoadingPermissions] = useState<boolean>(false);
 
   useEffect(() => {
-    if (isOpen && initialModuleId) {
-      setSelectedModuleId(initialModuleId);
-      setActiveTab('operator');
-    }
+    if (!isOpen) return;
+    let active = true;
+    setLoadingPermissions(true);
+
+    fetch('/api/admin/module-flags')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active) return;
+        const ids: string[] = Array.isArray(data?.allowed_manuals)
+          ? data.allowed_manuals.filter((id: string) => Boolean(MODULE_MANUALS[id]))
+          : ['asys', 'oriana'];
+        setAllowedManualIds(ids);
+
+        if (initialModuleId && ids.includes(initialModuleId)) {
+          setSelectedModuleId(initialModuleId);
+        } else if (ids.length > 0) {
+          setSelectedModuleId(ids[0]);
+        }
+        setActiveTab('operator');
+      })
+      .catch(() => {
+        if (!active) return;
+        const fallback = ['asys', 'oriana'];
+        setAllowedManualIds(fallback);
+        setSelectedModuleId(fallback.includes(initialModuleId) ? initialModuleId : fallback[0]);
+      })
+      .finally(() => {
+        if (active) setLoadingPermissions(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [isOpen, initialModuleId]);
 
   if (!isOpen) return null;
 
-  const currentManual = MODULE_MANUALS[selectedModuleId] || MODULE_MANUALS.asys;
-  const IconComponent = currentManual.icon;
+  const visibleManuals = (allowedManualIds || [])
+    .map((id) => MODULE_MANUALS[id])
+    .filter(Boolean);
+
+  const currentManual =
+    visibleManuals.find((m) => m.moduleId === selectedModuleId) || visibleManuals[0] || null;
+  const IconComponent = currentManual?.icon || BookOpen;
 
   return (
     <ModalPortal>
@@ -283,30 +321,49 @@ export function ModuleManualModal({ isOpen, onClose, initialModuleId = 'asys' }:
           </button>
         </div>
 
-        {/* Selector Horizontal de Módulo */}
-        <div className="px-6 py-2.5 bg-slate-950/40 border-b border-slate-800/80 flex items-center gap-2 overflow-x-auto shrink-0 no-scrollbar">
-          {Object.values(MODULE_MANUALS).map((m) => {
-            const isSelected = selectedModuleId === m.moduleId;
-            const ModIcon = m.icon;
+        {/* Selector Horizontal de Módulo (solo manuales habilitados por permisos) */}
+        {!loadingPermissions && visibleManuals.length > 0 && (
+          <div className="px-6 py-2.5 bg-slate-950/40 border-b border-slate-800/80 flex items-center gap-2 overflow-x-auto shrink-0 no-scrollbar">
+            {visibleManuals.map((m) => {
+              const isSelected = currentManual?.moduleId === m.moduleId;
+              const ModIcon = m.icon;
 
-            return (
-              <button
-                key={m.moduleId}
-                type="button"
-                onClick={() => { setSelectedModuleId(m.moduleId); setActiveTab('operator'); }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 ${
-                  isSelected
-                    ? 'bg-blue-600 text-white shadow-md shadow-blue-900/30'
-                    : 'bg-slate-950/60 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800/80'
-                }`}
-              >
-                <ModIcon className="w-3.5 h-3.5" />
-                <span>{m.moduleName.split('—')[0].trim()}</span>
-              </button>
-            );
-          })}
-        </div>
+              return (
+                <button
+                  key={m.moduleId}
+                  type="button"
+                  onClick={() => { setSelectedModuleId(m.moduleId); setActiveTab('operator'); }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                    isSelected
+                      ? 'bg-blue-600 text-white shadow-md shadow-blue-900/30'
+                      : 'bg-slate-950/60 text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-800/80'
+                  }`}
+                >
+                  <ModIcon className="w-3.5 h-3.5" />
+                  <span>{m.moduleName.split('—')[0].trim()}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
+        {loadingPermissions ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-12 text-slate-400 gap-3 text-xs">
+            <RefreshCw className="w-5 h-5 animate-spin text-blue-400" />
+            <span>Cargando manuales autorizados para tu perfil...</span>
+          </div>
+        ) : !currentManual ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-12 text-center space-y-3">
+            <div className="h-12 w-12 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center text-slate-400">
+              <Lock className="w-6 h-6" />
+            </div>
+            <h4 className="text-sm font-bold text-white">Sin manuales habilitados</h4>
+            <p className="text-xs text-slate-400 max-w-sm">
+              Actualmente no hay manuales visibles para tu perfil o módulos asignados.
+            </p>
+          </div>
+        ) : (
+        <>
         {/* Resumen del Módulo Seleccionado */}
         <div className="p-6 bg-slate-950/20 border-b border-slate-800/60 shrink-0 flex items-start gap-4">
           <div className="h-12 w-12 rounded-2xl bg-blue-950/80 border border-blue-800/60 flex items-center justify-center text-blue-400 shrink-0">
@@ -440,6 +497,8 @@ export function ModuleManualModal({ isOpen, onClose, initialModuleId = 'asys' }:
           )}
 
         </div>
+        </>
+        )}
 
         {/* Footer */}
         <div className="px-6 py-4 bg-slate-950/80 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 shrink-0">

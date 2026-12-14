@@ -50,9 +50,24 @@ export interface ModalPermission {
   updated_at?: string;
 }
 
+export interface ManualPermission {
+  id: string;
+  name: string;
+  description: string;
+  linkedModuleId?: string;
+  linkedModalId?: string;
+  enabled: boolean;
+  syncWithTarget: boolean;
+  onlyFounderDev: boolean;
+  allowedRoles: NexusRoleKey[];
+  updated_by?: string;
+  updated_at?: string;
+}
+
 export interface GovernanceConfig {
   modules: Record<string, ModuleFlag>;
   modals: Record<string, ModalPermission>;
+  manuals: Record<string, ManualPermission>;
 }
 
 const ALL_ROLE_KEYS: NexusRoleKey[] = ALL_NEXUS_ROLES.map((r) => r.key);
@@ -226,6 +241,89 @@ export const DEFAULT_MODAL_PERMISSIONS: Record<string, ModalPermission> = {
   },
 };
 
+export const DEFAULT_MANUAL_PERMISSIONS: Record<string, ManualPermission> = {
+  asys: {
+    id: 'asys',
+    name: 'Manual: ASYS — Asistencia & Guardias',
+    description: 'Guía de marcaje QR/GPS, turnos, permisos y monitor de asistencia',
+    linkedModuleId: 'asys',
+    enabled: true,
+    syncWithTarget: true,
+    onlyFounderDev: false,
+    allowedRoles: [...ALL_ROLE_KEYS],
+  },
+  oriana: {
+    id: 'oriana',
+    name: 'Manual: ORIANA — Command Center',
+    description: 'Guía de reporte diario operativo, modos, campañas y validación',
+    linkedModuleId: 'oriana',
+    enabled: true,
+    syncWithTarget: true,
+    onlyFounderDev: false,
+    allowedRoles: [...ALL_ROLE_KEYS],
+  },
+  briana: {
+    id: 'briana',
+    name: 'Manual: BRIANA — Telefonía Celular',
+    description: 'Guía de vinculación Samsung SIM, WhatsApp y tipificación de llamadas',
+    linkedModuleId: 'briana',
+    enabled: true,
+    syncWithTarget: true,
+    onlyFounderDev: false,
+    allowedRoles: [...ALL_ROLE_KEYS],
+  },
+  reclasificacion: {
+    id: 'reclasificacion',
+    name: 'Manual: Reclasificación & Triage',
+    description: 'Guía de auditoría de incidencias, lotes comunales y matriz en cascada',
+    linkedModuleId: 'reclasificacion',
+    enabled: true,
+    syncWithTarget: true,
+    onlyFounderDev: false,
+    allowedRoles: [...ALL_ROLE_KEYS],
+  },
+  jade: {
+    id: 'jade',
+    name: 'Manual: JADE — Planificación & Misiones',
+    description: 'Guía de actividades territoriales, Classroom y rendición de cuentas',
+    linkedModuleId: 'jade',
+    enabled: true,
+    syncWithTarget: true,
+    onlyFounderDev: false,
+    allowedRoles: [...ALL_ROLE_KEYS],
+  },
+  elecciones: {
+    id: 'elecciones',
+    name: 'Manual: Sala Nacional Electoral',
+    description: 'Guía de cortes horarios (9 AM - 8 PM), mesas y reporte de incidencias',
+    linkedModuleId: 'elecciones',
+    enabled: true,
+    syncWithTarget: true,
+    onlyFounderDev: false,
+    allowedRoles: [...ALL_ROLE_KEYS],
+  },
+  encuestas: {
+    id: 'encuestas',
+    name: 'Manual: Sondeos & Encuestas Operativas',
+    description: 'Guía para responder, crear y analizar encuestas internas',
+    linkedModalId: 'encuestas_modal',
+    enabled: true,
+    syncWithTarget: true,
+    onlyFounderDev: false,
+    allowedRoles: [...ALL_ROLE_KEYS],
+  },
+  gobernanza: {
+    id: 'gobernanza',
+    name: 'Manual: Gobernanza, Personal (/users) & RBAC',
+    description: 'Guía administrativa de cuentas, roles, avisos transversales y feature flags',
+    linkedModuleId: 'users',
+    enabled: true,
+    syncWithTarget: true,
+    onlyFounderDev: false,
+    allowedRoles: ['fundador_dev', 'superadmin', 'admin', 'coordinador_general'],
+  },
+};
+
 let memoryGovernanceCache: { data: GovernanceConfig; fetchedAt: number } | null = null;
 
 function mergeGovernanceConfig(raw?: Partial<GovernanceConfig> | null): GovernanceConfig {
@@ -255,7 +353,21 @@ function mergeGovernanceConfig(raw?: Partial<GovernanceConfig> | null): Governan
       : { ...def };
   }
 
-  return { modules, modals };
+  const manuals: Record<string, ManualPermission> = {};
+  for (const key of Object.keys(DEFAULT_MANUAL_PERMISSIONS)) {
+    const def = DEFAULT_MANUAL_PERMISSIONS[key];
+    const incoming = raw?.manuals?.[key];
+    manuals[key] = incoming
+      ? {
+          ...def,
+          ...incoming,
+          syncWithTarget: incoming.syncWithTarget !== undefined ? Boolean(incoming.syncWithTarget) : def.syncWithTarget,
+          allowedRoles: Array.isArray(incoming.allowedRoles) ? incoming.allowedRoles : def.allowedRoles,
+        }
+      : { ...def };
+  }
+
+  return { modules, modals, manuals };
 }
 
 function readLocalGovernanceFallback(): GovernanceConfig {
@@ -352,7 +464,7 @@ export function getModuleFlags(): Record<string, ModuleFlag> {
 
 export function saveModuleFlags(flags: Record<string, ModuleFlag>): boolean {
   const current = memoryGovernanceCache?.data || readLocalGovernanceFallback();
-  const next = mergeGovernanceConfig({ modules: flags, modals: current.modals });
+  const next = mergeGovernanceConfig({ modules: flags, modals: current.modals, manuals: current.manuals });
   memoryGovernanceCache = { data: next, fetchedAt: Date.now() };
   writeLocalGovernanceFallback(next);
   return true;
