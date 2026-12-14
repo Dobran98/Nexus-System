@@ -205,9 +205,14 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const ALLOWED_EMAIL_DOMAINS = ['@impress.com', '@gmail.com'];
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail.endsWith('@impress.com')) {
-      return NextResponse.json({ error: 'El correo debe pertenecer al dominio institucional (@impress.com)' }, { status: 400 });
+    const [localPart] = cleanEmail.split('@');
+    if (!localPart || !ALLOWED_EMAIL_DOMAINS.some((domain) => cleanEmail.endsWith(domain))) {
+      return NextResponse.json(
+        { error: 'El correo debe pertenecer a un dominio autorizado (@impress.com o @gmail.com)' },
+        { status: 400 }
+      );
     }
 
     if (password.length < 6) {

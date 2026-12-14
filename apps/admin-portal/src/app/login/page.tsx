@@ -95,7 +95,7 @@ export default function LoginPage() {
                 Iniciar Sesión
               </h2>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Ingrese con su correo corporativo <span className="text-blue-400 font-semibold">@impress.com</span> para sincronizar automáticamente todos los módulos de la intranet.
+                Ingrese con su correo registrado (<span className="text-blue-400 font-semibold">@impress.com</span> o <span className="text-blue-400 font-semibold">@gmail.com</span>) para sincronizar automáticamente todos los módulos de la intranet.
               </p>
             </div>
 

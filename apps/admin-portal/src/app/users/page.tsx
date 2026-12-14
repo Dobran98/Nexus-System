@@ -117,6 +117,7 @@ export default function UsersManagementPage() {
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Formulario de Creación
+  const [emailDomain, setEmailDomain] = useState<'@impress.com' | '@gmail.com'>('@impress.com');
   const [createForm, setCreateForm] = useState({
     fullName: '',
     documentId: '',
@@ -426,10 +427,15 @@ export default function UsersManagementPage() {
     setFeedback(null);
 
     try {
+      const cleanLocal = createForm.email.trim().toLowerCase().replace(/@.*$/, '').replace(/\s+/g, '');
+      if (!cleanLocal) {
+        throw new Error('Ingrese el nombre de usuario para el correo.');
+      }
+      const fullEmail = `${cleanLocal}${emailDomain}`;
       const res = await fetch('/api/admin/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(createForm),
+        body: JSON.stringify({ ...createForm, email: fullEmail }),
       });
       const data = await res.json();
 
@@ -437,15 +443,16 @@ export default function UsersManagementPage() {
         throw new Error(data.error || 'Error al registrar usuario');
       }
 
-      setFeedback({ type: 'success', message: 'Usuario registrado y sincronizado en todos los módulos.' });
+      setFeedback({ type: 'success', message: `Usuario ${fullEmail} registrado y sincronizado en todos los módulos.` });
       setIsCreateOpen(false);
+      setEmailDomain('@impress.com');
       setCreateForm({
         fullName: '',
         documentId: '',
         email: '',
         password: '',
-        roleName: 'multi_operator',
-        subRol: 'Operador/a',
+        roleName: 'analista_operador',
+        subRol: 'Analista - Operador',
         turno: 'Mañana',
         phoneNumber: '',
         address: '',
@@ -1034,15 +1041,44 @@ export default function UsersManagementPage() {
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">Correo @impress.com *</label>
-                  <input
-                    type="email"
-                    required
-                    placeholder="usuario@impress.com"
-                    value={createForm.email}
-                    onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
-                    className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
+                  <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">
+                    Correo de Acceso *
+                  </label>
+                  <div className="flex rounded-xl overflow-hidden border border-slate-700 bg-slate-950 focus-within:ring-1 focus-within:ring-blue-500">
+                    <input
+                      type="text"
+                      required
+                      placeholder="usuario"
+                      value={createForm.email}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/\s+/g, '');
+                        if (raw.toLowerCase().endsWith('@gmail.com')) {
+                          setEmailDomain('@gmail.com');
+                          setCreateForm({ ...createForm, email: raw.slice(0, -10) });
+                        } else if (raw.toLowerCase().endsWith('@impress.com')) {
+                          setEmailDomain('@impress.com');
+                          setCreateForm({ ...createForm, email: raw.slice(0, -12) });
+                        } else {
+                          setCreateForm({ ...createForm, email: raw.replace(/@/g, '') });
+                        }
+                      }}
+                      className="flex-1 min-w-0 px-3 py-2 bg-transparent text-xs text-white focus:outline-none"
+                    />
+                    <select
+                      value={emailDomain}
+                      onChange={(e) => setEmailDomain(e.target.value as '@impress.com' | '@gmail.com')}
+                      aria-label="Dominio de correo"
+                      className="px-2.5 py-2 bg-slate-900 border-l border-slate-700 text-xs font-mono font-semibold text-cyan-300 focus:outline-none cursor-pointer"
+                    >
+                      <option value="@impress.com">@impress.com</option>
+                      <option value="@gmail.com">@gmail.com</option>
+                    </select>
+                  </div>
+                  {createForm.email.trim() && (
+                    <p className="text-[10px] font-mono text-cyan-400 mt-1">
+                      Acceso: {createForm.email.trim().toLowerCase()}{emailDomain}
+                    </p>
+                  )}
                 </div>
 
                 <div>
