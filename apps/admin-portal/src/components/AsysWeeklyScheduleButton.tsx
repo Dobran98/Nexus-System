@@ -26,6 +26,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { downloadXlsxWorkbook } from '@/lib/excelExport';
+import { ModalPortal } from '@/components/ModalPortal';
 
 interface SedeHorario {
   codigo: string;
@@ -574,16 +575,17 @@ export function AsysWeeklyScheduleButton() {
       </button>
 
       {open && (
-        <div
-          className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
-          onClick={() => setOpen(false)}
-        >
+        <ModalPortal>
           <div
-            className="w-full max-w-6xl max-h-[92vh] bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-slate-100"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[9999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200 overflow-y-auto"
+            onClick={() => setOpen(false)}
           >
-            {/* Header */}
-            <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-950/70">
+            <div
+              className="relative w-full max-w-6xl max-h-[90vh] bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-100 my-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-950/70 shrink-0">
               <div>
                 <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
                   <CalendarRange className="w-5 h-5 text-sky-400" />
@@ -603,7 +605,7 @@ export function AsysWeeklyScheduleButton() {
             </div>
 
             {/* Tabs + Selector de Semana */}
-            <div className="px-5 py-3 border-b border-slate-800/80 bg-slate-900/90 flex flex-wrap items-center justify-between gap-3">
+            <div className="px-6 py-3 border-b border-slate-800/80 bg-slate-900/90 flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -1369,7 +1371,7 @@ export function AsysWeeklyScheduleButton() {
 
             {/* Footer (solo en tab distribución) */}
             {tab === 'distribucion' && (
-              <div className="px-5 py-3.5 border-t border-slate-800 bg-slate-950/80 flex flex-wrap items-center justify-between gap-3">
+              <div className="px-6 py-3.5 border-t border-slate-800 bg-slate-950/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
                 <div className="flex flex-col gap-1.5">
                   <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
                     <input
@@ -1408,8 +1410,9 @@ export function AsysWeeklyScheduleButton() {
                 </button>
               </div>
             )}
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </>
   );
