@@ -13,7 +13,8 @@ export type NexusRoleKey =
   | 'coordinador_general'
   | 'coordinador'
   | 'supervisor'
-  | 'analista_operador';
+  | 'analista_operador'
+  | 'transitorio';
 
 export const ALL_NEXUS_ROLES: { key: NexusRoleKey; label: string; rank: number }[] = [
   { key: 'fundador_dev', label: 'Fundador Dev', rank: 60 },
@@ -23,6 +24,7 @@ export const ALL_NEXUS_ROLES: { key: NexusRoleKey; label: string; rank: number }
   { key: 'coordinador', label: 'Coordinador', rank: 30 },
   { key: 'supervisor', label: 'Supervisor', rank: 20 },
   { key: 'analista_operador', label: 'Analista - Operador', rank: 10 },
+  { key: 'transitorio', label: 'Visitante / Transitorio', rank: 5 },
 ];
 
 export interface ModuleFlag {
@@ -70,7 +72,7 @@ export interface GovernanceConfig {
   manuals: Record<string, ManualPermission>;
 }
 
-const ALL_ROLE_KEYS: NexusRoleKey[] = ALL_NEXUS_ROLES.map((r) => r.key);
+const ALL_ROLE_KEYS: NexusRoleKey[] = ALL_NEXUS_ROLES.filter((r) => r.key !== 'transitorio').map((r) => r.key);
 
 export const DEFAULT_FLAGS: Record<string, ModuleFlag> = {
   asys: {

@@ -3443,16 +3443,18 @@ document.addEventListener("DOMContentLoaded", function() {
                 columns:[ 
                     { data: 'date', title: 'Fecha' }, 
                     { data: 'semana', title: 'Semana' }, 
-                    { data: 'sedeSemanal', title: 'Sede Semanal (Esequibo / VP)' }, 
+                    { data: 'name', title: 'Operador / Analista' }, 
+                    { data: 'institucion', title: 'Institución (Procedencia)' }, 
+                    { data: 'turno', title: 'Turno' }, 
+                    { data: 'sedeSemanal', title: 'Área de Trabajo (Esequibo / VP)' }, 
                     { data: 'horarioSemanal', title: 'Horario Oficial' }, 
-                    { data: 'tipoDia', title: 'Tipo de Día' }, 
                     { data: 'horaEntrada', title: 'Entrada' }, 
                     { data: 'horaSalida', title: 'Salida' }, 
-                    { data: 'name', title: 'Nombre' }, 
-                    { data: 'institucion', title: 'Institución' }, 
-                    { data: 'turno', title: 'Turno' }, 
+                    { data: 'horasTrabajadasDia', title: 'Horas Reg.' }, 
+                    { data: 'horasHabilesDia', title: 'Horas Hábiles' }, 
+                    { data: 'efectividadDia', title: 'Efectividad' }, 
                     { data: 'status', title: 'Estado' }, 
-                    { data: 'comentarios', title: 'Comentarios' } 
+                    { data: 'comentarios', title: 'Observación / Área / Incidencias' } 
                 ], 
                 dom: 'B', 
                 buttons:[
@@ -7676,16 +7678,18 @@ function generateXLSXReport(reportData) {
     appendSheetFromArray(reportData.entradasSalidas || [], "Entradas y Salidas", {
         date: "Fecha",
         semana: "Semana",
-        sedeSemanal: "Sede Semanal (Esequibo / VP)",
-        horarioSemanal: "Horario Oficial",
-        tipoDia: "Tipo de Día",
         name: "Operador",
-        institucion: "Institución",
+        institucion: "Institución (Procedencia)",
         turno: "Turno",
+        sedeSemanal: "Área de Trabajo (Esequibo / VP)",
+        horarioSemanal: "Horario Oficial",
         horaEntrada: "Hora Entrada",
         horaSalida: "Hora Salida",
+        horasTrabajadasDia: "Horas Reg.",
+        horasHabilesDia: "Horas Hábiles",
+        efectividadDia: "Efectividad",
         status: "Estado",
-        comentarios: "Comentarios"
+        comentarios: "Observación / Área / Incidencias"
     });
 
     const weeklyVenueRowsMap = {};
@@ -7695,7 +7699,9 @@ function generateXLSXReport(reportData) {
             weeklyVenueRowsMap[k] = {
                 semana: row.semana || '',
                 name: row.name || '',
-                sedeSemanal: row.sedeSemanal || row.institucion || '',
+                institucion: row.institucion || '',
+                turno: row.turno || '',
+                sedeSemanal: row.sedeSemanal || '',
                 horarioSemanal: row.horarioSemanal || '',
                 presentes: 0,
                 ausentes: 0
@@ -7708,7 +7714,9 @@ function generateXLSXReport(reportData) {
     appendSheetFromArray(Object.values(weeklyVenueRowsMap), "Ubicación por Semana", {
         semana: "Semana",
         name: "Operador",
-        sedeSemanal: "Sede Asignada (Esequibo / VP)",
+        institucion: "Institución (Procedencia)",
+        turno: "Turno",
+        sedeSemanal: "Área de Trabajo (Esequibo / VP)",
         horarioSemanal: "Horario Oficial",
         presentes: "Días Presente",
         ausentes: "Días Ausente"

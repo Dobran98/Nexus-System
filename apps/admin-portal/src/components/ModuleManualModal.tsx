@@ -50,7 +50,8 @@ export const MODULE_MANUALS: Record<string, ManualContent> = {
       'Use el botón "Gestión ASYS (Sedes, GPS y Justificantes)" en /asys para distribuir al personal entre Esequibo y Vicepresidencia (automática por porcentaje, rotación vs. semana anterior o ajuste manual) y enviar alertas visuales en Nexus al publicar.',
       'En la pestaña "Horarios, Tolerancia y GPS", ajuste la hora de entrada/salida, la tolerancia de retardo (actualmente 0 min) y el punto GPS + radio en metros de cada sede o área usando el botón "Mi GPS".',
       'En la pestaña "Justificantes & Cierres", revise las Salidas Anticipadas (marcar Justificada o No Justificada con opción de amonestación automática) y ejecute el Cierre Nocturno bajo demanda si fuese necesario (también corre automáticamente a las 12:10 AM VET sin inventar horas falsas de salida).',
-      'La gestión de usuarios (altas, bajas, suspensiones y descargas Excel de Nómina/Asistencia) está centralizada exclusivamente en Nexus (/users) con paridad 1:1 hacia ASYS.'
+      'En la pestaña "Reportes & Descargas" de Gestión ASYS dispone exactamente de las mismas 4 descargas Excel que en /users: Nómina configurable (con botones de filtro por rol/turno y rol Transitorio/Visitante), Asistencia Diaria/Rango (3 hojas preservando Institución de procedencia, Turno y Área Esequibo/VP), Reporte de Horas y Efectividad, y Justificantes/Cierres.',
+      'La gestión de usuarios (altas, bajas, suspensiones y rol Visitante/Transitorio solo nómina) está centralizada en Nexus (/users) con paridad 1:1 hacia ASYS.'
     ],
     faq: [
       { q: '¿Qué hacer si el navegador indica "Fuera de Rango Geográfico"?', a: 'Verifique que está marcando en la sede asignada esta semana (Esequibo o Vicepresidencia) y conéctese al WiFi institucional para calibrar el GPS. Coordinación puede recalibrar el punto GPS de cada sede desde Gestión ASYS.' },
@@ -223,7 +224,7 @@ export const MODULE_MANUALS: Record<string, ManualContent> = {
     ],
     supervisorGuidelines: [
       'En Gestión de Personal (/users): cree usuarios eligiendo dominio @impress.com o @gmail.com, edite roles/turnos/fotos, suspenda accesos con 1 clic o elimine cuentas (todo cambio se propaga automáticamente a ASYS y Oriana; usuarios eliminados o suspendidos pasan al Archivo Histórico exclusivo Dev para no ensuciar nómina ni asistencia activa).',
-      'Descargue reportes Excel (.xlsx) directamente desde /users: "Descargar Nómina" (excluye Superadmin y Fundador) y "Descargar Asistencia" por día, semana, mes o rango (exclusivo para Operadores y Analistas, con columnas de Retardos y Sin Salida).',
+      'Descargue reportes Excel (.xlsx) desde el Centro Unificado de Descargas (idéntico en /users y en ASYS): Nómina con filtros para incluir/excluir Operadores, Supervisores, Coordinadores, Admins y Visitantes/Transitorios (solo nómina); Asistencia por día/semana/mes/rango; Reporte de Horas y Efectividad por espacio laboral (Esequibo/VP); y Justificantes/Cierres.',
       'Use "Emitir Aviso" en el Navbar para comunicados Globales, Por Rol o Individuales con opción de Popup inmediato, y gestione Encuestas (crear, editar, ocultar/mostrar, segmentar por rol y exportar respuestas).',
       'Fundador Dev dispone además de la Consola de Gobernanza (permisos por módulo, visibilidad de modales y manuales) y del Registro Deduplicado de Errores.'
     ],

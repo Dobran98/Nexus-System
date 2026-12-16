@@ -9,12 +9,13 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-// Mapea claves de rol Nexus al conjunto oficial de public.roles (migración 0016)
+// Mapea claves de rol Nexus al conjunto oficial de public.roles (migraciones 0016 y 0027)
 function mapRoleToDbRoleName(roleName: string): string {
   const key = String(roleName || '').toLowerCase().trim();
   if (key === 'operator' || key === 'multi_operator' || key === 'data_analyst') return 'analista_operador';
   if (key === 'coordinator') return 'coordinador';
   if (key === 'module_admin') return 'admin';
+  if (key === 'visitante' || key === 'transeunte' || key === 'transitorio') return 'transitorio';
   return key || 'analista_operador';
 }
 
@@ -53,22 +54,57 @@ export async function GET(req: NextRequest) {
 
     const authStatus = await verifyAdminAuthorization(supabase, authData.user);
     if (!authStatus.authorized) {
-      // Permitir directorio ligero de destinatarios para Supervisor/Coordinador (Emitir Aviso)
-      if (mode === 'directory' && authStatus.isSupervisorOrAbove) {
+      // Permitir directorio ligero o descarga de nómina filtrada para Supervisor/Coordinador (ASYS / Emitir Aviso)
+      if ((mode === 'directory' || mode === 'nomina') && authStatus.isSupervisorOrAbove) {
         const db = getServiceSupabase(supabase);
-        const { data: dirRows } = await (db.from('usuarios') as any)
-          .select('user_id, email, nombre_apellido, rol, sub_rol, estado')
-          .order('nombre_apellido', { ascending: true });
+        const [{ data: dirRows }, { data: profilesRows }, { data: rolesRows }] = await Promise.all([
+          (db.from('usuarios') as any)
+            .select('user_id, email, usuario, nombre_apellido, cedula, rol, sub_rol, turno, institucion, espacio_laboral, areas_ids, dispositivo_vinculado_id, telefono, direccion, estado, created_at')
+            .order('nombre_apellido', { ascending: true }),
+          (db.from('profiles') as any).select('id, is_active'),
+          (db.from('user_roles') as any).select('user_id, roles(name)'),
+        ]);
+        const inactiveSet = new Set<string>();
+        (profilesRows || []).forEach((p: any) => {
+          if (p?.id && p.is_active === false) inactiveSet.add(String(p.id).toLowerCase());
+        });
+        const roleByUid = new Map<string, string>();
+        (rolesRows || []).forEach((r: any) => {
+          if (r?.user_id && r?.roles?.name) roleByUid.set(String(r.user_id).toLowerCase(), String(r.roles.name));
+        });
+
         const visibleDir = (dirRows || [])
-          .filter((u: any) => String(u.estado || 'Activo').toLowerCase() !== 'inactivo')
-          .filter((u: any) => !isFounderEmail(u.email) && !String(u.rol || '').toLowerCase().includes('superadmin'))
-          .map((u: any) => ({
-            user_id: u.user_id || u.email,
-            email: u.email || '',
-            full_name: u.nombre_apellido || u.email || 'Usuario',
-            role_name: u.rol || 'Operador',
-            sub_rol: u.sub_rol || '',
-          }))
+          .filter((u: any) => {
+            if (String(u.estado || 'Activo').toLowerCase() === 'inactivo') return false;
+            if (u.user_id && inactiveSet.has(String(u.user_id).toLowerCase())) return false;
+            const roleCode = (u.user_id ? roleByUid.get(String(u.user_id).toLowerCase()) : '') || '';
+            const combined = `${u.rol || ''} ${u.sub_rol || ''} ${roleCode}`.toLowerCase();
+            if (isFounderEmail(u.email) || combined.includes('superadmin') || combined.includes('fundador')) return false;
+            return true;
+          })
+          .map((u: any) => {
+            const roleCode =
+              (u.user_id ? roleByUid.get(String(u.user_id).toLowerCase()) : '') ||
+              (String(u.rol || '').toLowerCase().includes('transitorio') ? 'transitorio' : 'analista_operador');
+            return {
+              user_id: u.user_id || u.email,
+              email: u.email || '',
+              legacy_username: u.usuario || '',
+              full_name: u.nombre_apellido || u.email || 'Usuario',
+              document_id: u.cedula || '',
+              role_name: roleCode,
+              sub_rol: u.sub_rol || '',
+              turno: u.turno || 'Mañana',
+              institucion: u.institucion || 'Sede Central',
+              espacio_laboral: u.espacio_laboral || 'Esequibo',
+              areas_ids: u.areas_ids || ['Todas'],
+              extension: u.dispositivo_vinculado_id || '',
+              phone_number: u.telefono || '',
+              address: u.direccion || '',
+              is_active: true,
+              created_at: u.created_at || '',
+            };
+          })
           .filter((u: any) => u.email);
         return NextResponse.json({ success: true, users: visibleDir });
       }
@@ -110,25 +146,26 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Enriquecer con foto_url desde la tabla legacy `usuarios`
+    // Enriquecer con foto_url y espacio_laboral desde public.usuarios
     try {
-      const { data: legacyFotos } = await (supabase.from('usuarios') as any)
-        .select('email, usuario, foto_url');
-      if (Array.isArray(legacyFotos)) {
-        const fotoMapByEmail = new Map<string, string>();
-        const fotoMapByUser = new Map<string, string>();
-        for (const row of legacyFotos) {
-          if (row.foto_url) {
-            if (row.email) fotoMapByEmail.set(String(row.email).toLowerCase(), row.foto_url);
-            if (row.usuario) fotoMapByUser.set(String(row.usuario).toLowerCase(), row.foto_url);
-          }
+      const { data: legacyMeta } = await (supabase.from('usuarios') as any)
+        .select('email, usuario, foto_url, espacio_laboral');
+      if (Array.isArray(legacyMeta)) {
+        const metaByEmail = new Map<string, { foto: string; espacio: string }>();
+        const metaByUser = new Map<string, { foto: string; espacio: string }>();
+        for (const row of legacyMeta) {
+          const item = { foto: row.foto_url || '', espacio: row.espacio_laboral || 'Esequibo' };
+          if (row.email) metaByEmail.set(String(row.email).toLowerCase(), item);
+          if (row.usuario) metaByUser.set(String(row.usuario).toLowerCase(), item);
         }
         userList = userList.map((u: any) => {
-          const byEmail = u.email ? fotoMapByEmail.get(String(u.email).toLowerCase()) : '';
-          const byUser = u.legacy_username ? fotoMapByUser.get(String(u.legacy_username).toLowerCase()) : '';
+          const byEmail = u.email ? metaByEmail.get(String(u.email).toLowerCase()) : null;
+          const byUser = u.legacy_username ? metaByUser.get(String(u.legacy_username).toLowerCase()) : null;
+          const matched = byEmail || byUser;
           return {
             ...u,
-            foto_url: byEmail || byUser || ''
+            foto_url: matched?.foto || '',
+            espacio_laboral: matched?.espacio || 'Esequibo',
           };
         });
       }
@@ -141,13 +178,14 @@ export async function GET(req: NextRequest) {
       total: userList.length,
       active: userList.filter((u: any) => u.is_active).length,
       inactive: userList.filter((u: any) => !u.is_active).length,
-      admins: userList.filter((u: any) => u.role_name === 'module_admin').length,
-      supervisors: userList.filter((u: any) => u.role_name === 'supervisor').length,
-      operators: userList.filter((u: any) => ['multi_operator', 'data_analyst', 'auditor'].includes(u.role_name)).length,
+      admins: userList.filter((u: any) => ['admin', 'module_admin', 'coordinador_general'].includes(u.role_name)).length,
+      supervisors: userList.filter((u: any) => ['supervisor', 'coordinador'].includes(u.role_name)).length,
+      operators: userList.filter((u: any) => ['analista_operador', 'multi_operator', 'data_analyst', 'auditor'].includes(u.role_name)).length,
+      transitorios: userList.filter((u: any) => u.role_name === 'transitorio').length,
     };
 
     if (authStatus.isSuperAdmin) {
-      stats.admins = userList.filter((u: any) => ['superadmin', 'module_admin'].includes(u.role_name)).length;
+      stats.admins = userList.filter((u: any) => ['fundador_dev', 'superadmin', 'admin', 'module_admin', 'coordinador_general'].includes(u.role_name)).length;
     }
 
     return NextResponse.json({
@@ -238,7 +276,9 @@ export async function POST(req: NextRequest) {
           ? 'Coordinador de Área'
           : roleName === 'supervisor'
             ? 'Supervisor de Sala'
-            : 'Analista - Operador');
+            : roleName === 'transitorio'
+              ? 'Visitante / Transitorio (Solo Nómina)'
+              : 'Analista - Operador');
 
     const { data: result, error: rpcError } = await (supabase.rpc as any)('nexus_admin_create_user', {
       p_email: cleanEmail,
@@ -414,7 +454,9 @@ export async function PATCH(req: NextRequest) {
                 ? 'Coordinador General - Admin'
                 : dbRoleName === 'superadmin'
                   ? 'Superadmin'
-                  : trimmedSubRol;
+                  : dbRoleName === 'transitorio'
+                    ? 'Visitante / Transitorio (Solo Nómina)'
+                    : trimmedSubRol;
 
     // Proteger cuentas fundadoras contra suspensión
     if (resolvedIsActive === false && isFounderEmail(targetAuthEmail)) {

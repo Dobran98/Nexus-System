@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { downloadXlsxWorkbook } from '@/lib/excelExport';
 import { ModalPortal } from '@/components/ModalPortal';
+import { UnifiedReportsExportPanel } from '@/components/UnifiedReportsExportPanel';
 
 interface SedeHorario {
   codigo: string;
@@ -111,7 +112,7 @@ function formatShortDate(ymd: string): string {
 
 export function AsysWeeklyScheduleButton() {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'distribucion' | 'horarios' | 'justificantes'>('distribucion');
+  const [tab, setTab] = useState<'distribucion' | 'horarios' | 'justificantes' | 'descargas'>('distribucion');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -647,6 +648,18 @@ export function AsysWeeklyScheduleButton() {
                       {pendingJustCount}
                     </span>
                   )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('descargas')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                    tab === 'descargas'
+                      ? 'bg-teal-600 text-white shadow'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Reportes & Descargas
                 </button>
               </div>
 
@@ -1217,6 +1230,12 @@ export function AsysWeeklyScheduleButton() {
                     </div>
                   </div>
                 </div>
+              ) : tab === 'descargas' ? (
+                /* TAB 4: CENTRO UNIFICADO DE DESCARGAS (IDÉNTICO A NEXUS /users) */
+                <UnifiedReportsExportPanel
+                  initialTab="asistencia"
+                  onFeedback={(fb) => setFeedback(fb)}
+                />
               ) : (
                 /* TAB 3: PANEL VISUAL DE JUSTIFICANTES DE SALIDA ANTICIPADA & CIERRE NOCTURNO */
                 <div className="space-y-4">

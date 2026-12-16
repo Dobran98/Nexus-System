@@ -71,10 +71,16 @@ Disponible directamente en la barra superior de `/asistencia` para roles superio
 - **Botón "🌙 Ejecutar Cierre Nocturno Ahora":** Ejecuta bajo demanda el mismo proceso que corre automáticamente cada madrugada a las **12:10 AM VET**, cerrando sesiones de días previos que quedaron abiertas como **`Sin Salida - Pendiente de Regularización`** sin inventar horas falsas de salida y enviando alerta a Coordinación.
 - **Exportación Excel:** Descargue el histórico de salidas anticipadas y cierres nocturnos en `.xlsx`.
 
+### Pestaña 4 · Reportes & Descargas (Centro Unificado — Idéntico a Nexus `/users`)
+- **📊 Nómina Configurable (`.xlsx`):** Botones de inclusión/exclusión por grupo de rol (`Operadores/Analistas`, `Supervisores`, `Coordinadores`, `Coord. General`, `Admins`, `Transitorios/Visitantes`), presets de 1 clic (*Nómina Completa*, *Solo Personal en Sala*, *Solo Operadores*, *Solo Transitorios*) y filtro por Turno (`Mañana`, `Tarde`, `Mixto`, `COMPLETO`).
+- **📅 Asistencia Diaria / Rango (`.xlsx` — 3 Hojas):** Preserva intactos **Institución (Procedencia)** y **Turno (`Mañana`, `Tarde`, `Mixto`, `COMPLETO`)**, e incluye el **Área de Trabajo semanal (`Esequibo` / `VP`)**, horas trabajadas vs. horas hábiles y **% de Efectividad** en las hojas *Asistencia Detallada*, *Ubicación por Semana* y *Resumen por Operador*.
+- **⏱️ Reporte de Horas y Efectividad (`.xlsx`):** Compara horas trabajadas frente a horas hábiles esperadas según el espacio laboral semanal (`Esequibo 7h/día` · `VP 10h/día`) preservando Institución y Turno.
+- **📋 Justificantes & Cierres (`.xlsx`):** Salidas anticipadas y cierres nocturnos con estatus de revisión y observaciones.
+
 ---
 
-## 5. Centralización de Usuarios y Reportes Excel
+## 5. Centralización de Usuarios, Rol Transitorio y Reportes Excel
 
 - **Sin gestión duplicada en ASYS:** La creación, edición, suspensión y eliminación de usuarios se realiza **exclusivamente en Gestión de Usuarios de Nexus (`/users`)**, propagándose en tiempo real a ASYS.
-- **Usuarios Eliminados o Suspendidos:** Se retiran automáticamente de la asistencia y nómina activas, conservando su respaldo en el **Archivo Histórico Dev**.
-- **Reportes Excel de Asistencia (`.xlsx`):** Tanto desde `/users` (por día, semana, mes o rango) como en ASYS, los reportes incluyen **exclusivamente a Operadores y Analistas** (excluyendo Coordinadores, Admins, Superadmins y Fundadores), con columnas dedicadas de **`Hora Entrada (VET)`**, **`Hora Salida (VET)`**, **`Retardos`** y **`Sin Salida (Pend. Reg.)`**.
+- **Rol `Visitante / Transitorio` (Solo Nómina):** Los usuarios asignados a este rol no hacen vida operativa en sala, por lo que quedan excluidos automáticamente de asistencia diaria, ausencias, horas y planificación semanal, permaneciendo disponibles exclusivamente en la descarga de **Nómina Completa** o al activar el botón **Transitorios / Visitantes**.
+- **Separación de Institución vs. Área de Trabajo:** El campo `Institución` conserva siempre la **institución de procedencia** de cada colaborador (ej. *Futuro*, *Venezuela Joven*, *Comunas*, *Consejo Federal de Gobierno*) y `Turno` conserva su turno (`Mañana`, `Tarde`, `Mixto`, `COMPLETO`); el espacio laboral (`Esequibo` / `VP`) se almacena en su propio campo para delimitar horario oficial, geocerca GPS y efectividad horaria.

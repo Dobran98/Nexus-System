@@ -67,6 +67,9 @@ function isLeadershipOrHidden(u: any): boolean {
   return (
     combined.includes('superadmin') ||
     combined.includes('fundador') ||
+    combined.includes('transitorio') ||
+    combined.includes('visitante') ||
+    combined.includes('transeunte') ||
     combined.includes('brando') ||
     combined.includes('bralez') ||
     combined.includes('dobran')
@@ -418,21 +421,19 @@ export async function POST(req: NextRequest) {
     });
     if (upsertErr) throw upsertErr;
 
-    // Si es la semana en curso, reflejar la sede y turno en public.usuarios para ASYS y reportes
+    // Si es la semana en curso, reflejar ÚNICAMENTE el espacio_laboral (Esequibo / VP / Área)
+    // SIN sobreescribir jamás la `institucion` (procedencia) ni el `turno` (Mañana/Tarde/Mixto/Completo).
     if (syncToActiveWeek) {
       for (const row of validRows) {
-        const isVP = row.sede_codigo === 'VICEPRESIDENCIA' || row.hora_salida >= '18:00';
-        const turnoLabel = isVP ? 'COMPLETO' : 'Mañana';
-        const sedeLabel =
+        const espacioLabel =
           row.sede_codigo === 'ESEQUIBO'
-            ? 'Esequibo (9:00 AM - 4:00 PM)'
+            ? 'Esequibo'
             : row.sede_codigo === 'VICEPRESIDENCIA'
-              ? 'Vicepresidencia (8:00 AM - 6:00 PM)'
+              ? 'VP (Vicepresidencia)'
               : row.area_nombre || row.sede_codigo;
         await (db.from('usuarios') as any)
           .update({
-            turno: turnoLabel,
-            institucion: sedeLabel,
+            espacio_laboral: espacioLabel,
             updated_at: new Date().toISOString(),
           })
           .eq('user_id', row.user_id);

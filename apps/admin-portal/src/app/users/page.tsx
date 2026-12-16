@@ -47,6 +47,7 @@ import {
 import { NotificationCenter } from '@/components/NotificationCenter';
 import { AsysAdminBridgeModal } from '@/components/AsysAdminBridgeModal';
 import { downloadXlsxWorkbook } from '@/lib/excelExport';
+import { UnifiedReportsExportPanel, ExportSectionTab } from '@/components/UnifiedReportsExportPanel';
 
 interface UserItem {
   id: string;
@@ -90,6 +91,7 @@ const ROLE_LABELS: Record<string, { label: string; badge: string }> = {
   multi_operator: { label: 'Analista - Operador', badge: 'bg-emerald-950/80 text-emerald-300 border-emerald-800/80 font-medium' },
   data_analyst: { label: 'Analista - Operador', badge: 'bg-emerald-950/80 text-emerald-300 border-emerald-800/80 font-medium' },
   auditor: { label: 'Auditor', badge: 'bg-slate-800 text-slate-300 border-slate-700' },
+  transitorio: { label: 'Visitante / Transitorio', badge: 'bg-cyan-950/80 text-cyan-300 border-cyan-700/80 font-semibold' },
 };
 
 const WORK_AREAS = [
@@ -129,6 +131,7 @@ export default function UsersManagementPage() {
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [downloadingNomina, setDownloadingNomina] = useState(false);
   const [isAttendanceExportOpen, setIsAttendanceExportOpen] = useState(false);
+  const [exportModalTab, setExportModalTab] = useState<ExportSectionTab>('nomina');
   const [exportingAttendance, setExportingAttendance] = useState(false);
   const [attendanceMode, setAttendanceMode] = useState<'day' | 'range' | 'week' | 'month'>('day');
   const getTodayVetYmd = () =>
@@ -436,6 +439,7 @@ export default function UsersManagementPage() {
     if (key === 'coordinador_general') return 'coordinador_general';
     if (key === 'coordinador' || key === 'coordinator') return 'coordinador';
     if (key === 'supervisor') return 'supervisor';
+    if (key === 'transitorio' || key === 'visitante' || key === 'transeunte') return 'transitorio';
     return 'analista_operador';
   };
 
@@ -1195,10 +1199,12 @@ export default function UsersManagementPage() {
             >
               <option value="">Todos los Roles</option>
               {isCurrentUserSuperAdmin && <option value="superadmin">SuperAdmin</option>}
-              <option value="module_admin">Admin Módulo</option>
+              <option value="admin">Admin</option>
+              <option value="coordinador_general">Coordinador General</option>
+              <option value="coordinador">Coordinador</option>
               <option value="supervisor">Supervisor</option>
-              <option value="multi_operator">Operador</option>
-              <option value="data_analyst">Analista de Datos</option>
+              <option value="analista_operador">Analista - Operador</option>
+              <option value="transitorio">Visitante / Transitorio (Solo Nómina)</option>
               <option value="auditor">Auditor</option>
             </select>
 
@@ -1227,22 +1233,39 @@ export default function UsersManagementPage() {
         <div className="p-3.5 rounded-2xl bg-slate-900/60 border border-slate-800/80 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={handleDownloadNomina}
-              disabled={downloadingNomina}
-              title="Descargar nómina activa en Excel (desde Coordinador General hacia abajo, sin Superadmin, Fundador ni suspendidos)"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-950/60 hover:bg-cyan-900/70 border border-cyan-800/70 text-cyan-200 font-bold text-xs transition-all cursor-pointer disabled:opacity-50"
+              onClick={() => {
+                setExportModalTab('nomina');
+                setIsAttendanceExportOpen(true);
+              }}
+              title="Descargar nómina configurable en Excel (elige qué roles y turnos incluir o excluir)"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-950/60 hover:bg-cyan-900/70 border border-cyan-800/70 text-cyan-200 font-bold text-xs transition-all cursor-pointer"
             >
               <FileSpreadsheet className="w-4 h-4 text-cyan-400" />
-              <span>{downloadingNomina ? 'Generando...' : 'Descargar Nómina'}</span>
+              <span>Descargar Nómina</span>
             </button>
 
             <button
-              onClick={() => setIsAttendanceExportOpen(true)}
-              title="Descargar Excel de asistencia ASYS por día, semana, mes o rango de fechas"
+              onClick={() => {
+                setExportModalTab('asistencia');
+                setIsAttendanceExportOpen(true);
+              }}
+              title="Descargar asistencia diaria/rango en Excel (Institución, Turno, Área Esequibo/VP y Efectividad)"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-950/60 hover:bg-teal-900/70 border border-teal-800/70 text-teal-200 font-bold text-xs transition-all cursor-pointer"
             >
               <Calendar className="w-4 h-4 text-teal-400" />
-              <span>Descargar Asistencia</span>
+              <span>Asistencia</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setExportModalTab('horas');
+                setIsAttendanceExportOpen(true);
+              }}
+              title="Descargar reporte de horas trabajadas vs. horas hábiles esperadas y efectividad"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-violet-950/60 hover:bg-violet-900/70 border border-violet-800/70 text-violet-200 font-bold text-xs transition-all cursor-pointer"
+            >
+              <Clock className="w-4 h-4 text-violet-400" />
+              <span>Horas y Efectividad</span>
             </button>
           </div>
 
@@ -1609,6 +1632,7 @@ export default function UsersManagementPage() {
                     onChange={(e) => setCreateForm({ ...createForm, roleName: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                   >
+                    <option value="transitorio">0. Visitante / Transitorio (Solo Nómina — Sin Sala)</option>
                     <option value="analista_operador">1. Analista - Operador</option>
                     <option value="supervisor">2. Supervisor</option>
                     <option value="coordinador">3. Coordinador</option>
@@ -1636,12 +1660,10 @@ export default function UsersManagementPage() {
                     onChange={(e) => setCreateForm({ ...createForm, turno: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                   >
-                    <option value="Mañana">Diurno / Mañana (Salida 4:00 PM)</option>
-                    <option value="Diurno">Diurno (Salida 4:00 PM)</option>
+                    <option value="Mañana">Mañana</option>
                     <option value="Tarde">Tarde</option>
-                    <option value="Noche">Noche</option>
-                    <option value="Mixto">Mixto (Salida 6:00 PM)</option>
-                    <option value="COMPLETO">Tiempo Completo (Salida 6:00 PM)</option>
+                    <option value="Mixto">Mixto</option>
+                    <option value="COMPLETO">Completo</option>
                   </select>
                 </div>
 
@@ -1696,10 +1718,10 @@ export default function UsersManagementPage() {
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">Institución / Dirección</label>
+                <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">Institución de Procedencia</label>
                 <input
                   type="text"
-                  placeholder="Ej. Sede Central Corporativa"
+                  placeholder="Ej. Futuro, Venezuela Joven, Comunas, Sede Central..."
                   value={createForm.institucion}
                   onChange={(e) => setCreateForm({ ...createForm, institucion: e.target.value })}
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -1822,6 +1844,7 @@ export default function UsersManagementPage() {
                     onChange={(e) => setEditForm({ ...editForm, roleName: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                   >
+                    <option value="transitorio">0. Visitante / Transitorio (Solo Nómina — Sin Sala)</option>
                     <option value="analista_operador">1. Analista - Operador</option>
                     <option value="supervisor">2. Supervisor</option>
                     <option value="coordinador">3. Coordinador</option>
@@ -1848,12 +1871,10 @@ export default function UsersManagementPage() {
                     onChange={(e) => setEditForm({ ...editForm, turno: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                   >
-                    <option value="Mañana">Diurno / Mañana (Salida 4:00 PM)</option>
-                    <option value="Diurno">Diurno (Salida 4:00 PM)</option>
+                    <option value="Mañana">Mañana</option>
                     <option value="Tarde">Tarde</option>
-                    <option value="Noche">Noche</option>
-                    <option value="Mixto">Mixto (Salida 6:00 PM)</option>
-                    <option value="COMPLETO">Tiempo Completo (Salida 6:00 PM)</option>
+                    <option value="Mixto">Mixto</option>
+                    <option value="COMPLETO">Completo</option>
                   </select>
                 </div>
 
@@ -1907,7 +1928,7 @@ export default function UsersManagementPage() {
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">Institución / Sede</label>
+                <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">Institución de Procedencia</label>
                 <input
                   type="text"
                   value={editForm.institucion}
@@ -2597,147 +2618,45 @@ export default function UsersManagementPage() {
         </ModalPortal>
       )}
 
-      {/* ── MODAL DESCARGAR ASISTENCIA ASYS (.XLSX) ── */}
+      {/* ── MODAL CENTRO UNIFICADO DE DESCARGAS EXCEL (NÓMINA, ASISTENCIA, HORAS Y JUSTIFICANTES) ── */}
       {isAttendanceExportOpen && (
         <ModalPortal>
-          <div className="fixed inset-0 z-[9999] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-            <div className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl p-6 space-y-5 relative my-auto">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-                <div className="flex items-center gap-2.5">
+          <div
+            className="fixed inset-0 z-[9999] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200 overflow-y-auto"
+            onClick={() => setIsAttendanceExportOpen(false)}
+          >
+            <div
+              className="relative w-full max-w-4xl max-h-[88vh] bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl flex flex-col overflow-hidden text-slate-100 my-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-950/70 shrink-0">
+                <div className="flex items-center gap-3">
                   <div className="h-10 w-10 rounded-xl bg-teal-600/20 border border-teal-500/30 flex items-center justify-center text-teal-400">
-                    <Calendar className="w-5 h-5" />
+                    <FileSpreadsheet className="w-5 h-5" />
                   </div>
                   <div>
-                    <h2 className="text-base font-bold text-white tracking-tight">Descargar Asistencia ASYS (Excel)</h2>
+                    <h2 className="text-base font-bold text-white tracking-tight">
+                      Centro Unificado de Descargas Excel (Nexus & ASYS)
+                    </h2>
                     <p className="text-[11px] text-slate-400">
-                      Solo Operadores y Analistas · Hora oficial Venezuela (UTC-4)
+                      Nómina configurable por rol/turno · Asistencia diaria · Horas y efectividad por espacio laboral · Justificantes
                     </p>
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setIsAttendanceExportOpen(false)}
-                  className="text-slate-400 hover:text-white p-1 cursor-pointer"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              {/* Selector de Modo */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {[
-                  { key: 'day', label: 'Un Día' },
-                  { key: 'week', label: 'Esta Semana' },
-                  { key: 'month', label: 'Este Mes' },
-                  { key: 'range', label: 'Rango Fechas' },
-                ].map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => setAttendanceMode(opt.key as any)}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                      attendanceMode === opt.key
-                        ? 'bg-teal-600 text-white border-teal-500 shadow-md shadow-teal-950/50'
-                        : 'bg-slate-950/70 text-slate-300 border-slate-800 hover:border-slate-700'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Controles según período elegido */}
-              {attendanceMode === 'day' && (
-                <div className="space-y-3 p-4 rounded-2xl bg-slate-950/60 border border-slate-800">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider">
-                      Fecha específica
-                    </label>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setAttDay(getTodayVetYmd())}
-                        className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-teal-300 cursor-pointer"
-                      >
-                        Hoy
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const d = new Date(`${getTodayVetYmd()}T12:00:00Z`);
-                          d.setUTCDate(d.getUTCDate() - 1);
-                          setAttDay(d.toISOString().slice(0, 10));
-                        }}
-                        className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-300 cursor-pointer"
-                      >
-                        Ayer
-                      </button>
-                    </div>
-                  </div>
-                  <input
-                    type="date"
-                    value={attDay}
-                    onChange={(e) => setAttDay(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-teal-500"
-                  />
-                </div>
-              )}
-
-              {attendanceMode === 'range' && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-slate-950/60 border border-slate-800">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">
-                      Desde
-                    </label>
-                    <input
-                      type="date"
-                      value={attStartDate}
-                      onChange={(e) => setAttStartDate(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-teal-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-300 uppercase tracking-wider mb-1">
-                      Hasta
-                    </label>
-                    <input
-                      type="date"
-                      value={attEndDate}
-                      onChange={(e) => setAttEndDate(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-1 focus:ring-teal-500"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {(attendanceMode === 'week' || attendanceMode === 'month') && (
-                <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 text-xs text-slate-300 space-y-1">
-                  <p className="font-semibold text-teal-300">
-                    Período seleccionado: {resolveAttendanceRange().start} al {resolveAttendanceRange().end}
-                  </p>
-                  <p className="text-[11px] text-slate-400">
-                    Incluye 2 hojas: <strong>Asistencia Detallada</strong> (Entrada, Salida y Estado) y{' '}
-                    <strong>Resumen por Operador</strong>.
-                  </p>
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setIsAttendanceExportOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadAttendanceExcel}
-                  disabled={exportingAttendance}
-                  className="px-5 py-2 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 disabled:opacity-50 text-white font-bold text-xs shadow-lg shadow-teal-950/40 transition-all cursor-pointer inline-flex items-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{exportingAttendance ? 'Generando Excel...' : 'Descargar Excel (.xlsx)'}</span>
-                </button>
+              <div className="flex-1 min-h-0 overflow-y-auto p-5">
+                <UnifiedReportsExportPanel
+                  initialTab={exportModalTab}
+                  onFeedback={(fb) => setFeedback({ type: fb.type, message: fb.text })}
+                />
               </div>
             </div>
           </div>

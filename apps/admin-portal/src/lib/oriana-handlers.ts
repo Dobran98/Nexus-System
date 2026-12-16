@@ -1287,6 +1287,9 @@ export async function handleOrianaAction(
           s.includes('admin') ||
           s.includes('coordinador') ||
           s.includes('supervisor') ||
+          s.includes('transitorio') ||
+          s.includes('visitante') ||
+          s.includes('transeunte') ||
           s.includes('brando')
         );
       };

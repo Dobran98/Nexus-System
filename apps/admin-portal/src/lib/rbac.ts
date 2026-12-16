@@ -83,7 +83,9 @@ export function normalizeNexusRoleKeys(roleNames: string[], isFundadorDev = fals
     else if (r === 'coordinador_general') keys.add('coordinador_general');
     else if (r === 'coordinador') keys.add('coordinador');
     else if (r === 'supervisor') keys.add('supervisor');
-    else if (['analista_operador', 'multi_operator', 'operator', 'data_analyst', 'auditor'].includes(r)) {
+    else if (['transitorio', 'visitante', 'transeunte', 'nomina_externa'].includes(r)) {
+      keys.add('transitorio');
+    } else if (['analista_operador', 'multi_operator', 'operator', 'data_analyst', 'auditor'].includes(r)) {
       keys.add('analista_operador');
     }
   }
@@ -141,7 +143,9 @@ export async function getUserRbacContext(
         else if (combined.includes('admin')) addIfMissing('admin');
         else if (combined.includes('coordinador')) addIfMissing('coordinador');
         else if (combined.includes('supervisor')) addIfMissing('supervisor');
-        else if (roleNames.length === 0) addIfMissing('analista_operador');
+        else if (combined.includes('transitorio') || combined.includes('visitante') || combined.includes('transeunte')) {
+          addIfMissing('transitorio');
+        } else if (roleNames.length === 0) addIfMissing('analista_operador');
       }
     } catch {}
   }

@@ -151,14 +151,25 @@ function isSuperAdminRow(u: any): boolean {
   );
 }
 
+function isTransitorioRow(u: any): boolean {
+  if (!u) return false;
+  const combined = `${u.rol || u.role || ''} ${u.sub_rol || u.subRol || ''}`.toLowerCase();
+  return (
+    combined.includes('transitorio') ||
+    combined.includes('visitante') ||
+    combined.includes('transeunte')
+  );
+}
+
 /**
  * Devuelve true para cualquier rol de coordinación, supervisión, administración,
- * superadmin o fundador/dev. Se usa para que los reportes Excel de asistencia
- * incluyan EXCLUSIVAMENTE a Operadores y Analistas-Operadores.
+ * superadmin, fundador/dev o visitante/transitorio (solo nómina).
+ * Se usa para que los reportes Excel de asistencia y horas incluyan EXCLUSIVAMENTE
+ * a Operadores y Analistas-Operadores que hacen vida en sala.
  */
 function isLeadershipOrAdminRow(u: any): boolean {
   if (!u) return false;
-  if (isSuperAdminRow(u)) return true;
+  if (isSuperAdminRow(u) || isTransitorioRow(u)) return true;
   const combined = `${u.rol || u.role || ''} ${u.sub_rol || u.subRol || ''}`.toLowerCase();
   return (
     combined.includes('superadmin') ||
@@ -199,6 +210,7 @@ function mapUsuarioToAsysUser(u: any) {
     areas: parseAreasArray(u.areas_ids),
     cedula: u.cedula || 'N/A',
     institucion: u.institucion || 'Sede Central',
+    espacioLaboral: u.espacio_laboral || 'Esequibo',
     nacimiento: u.nacimiento || 'N/A',
     turno: u.turno || 'Mañana',
     telefono: u.telefono || 'N/A',
@@ -384,7 +396,12 @@ async function fetchAttendanceList(db: any, userIdOrAdmin = 'admin', startDateSt
 
 async function computeAdminStats(db: any, users: any[], startDate?: string, endDate?: string) {
   const todayStr = getVenezuelaDateYmd();
-  const totalUsers = users.filter((u) => u.estado === 'Activo' && !String(u.role).toLowerCase().includes('superadmin')).length;
+  const totalUsers = users.filter(
+    (u) =>
+      u.estado === 'Activo' &&
+      !String(u.role).toLowerCase().includes('superadmin') &&
+      !isTransitorioRow(u)
+  ).length;
 
   const { count: todayChecks } = await db
     .from('asistencias')
@@ -452,15 +469,24 @@ function formatWeekRangeLabel(mondayYmd: string): string {
   return `Sem. ${fmt(mondayYmd)} - ${fmt(fri.toISOString().slice(0, 10))}`;
 }
 
-function inferDefaultVenueLabel(institucion?: any, turno?: any): { sede: string; horario: string } {
-  const combined = `${institucion || ''} ${turno || ''}`.toLowerCase();
-  if (combined.includes('vicepresidencia') || /\bvp\b/.test(combined) || combined.includes('completo') || combined.includes('mixto')) {
-    return { sede: 'VP (Vicepresidencia)', horario: '08:00 - 18:00' };
+function inferDefaultVenueLabel(espacioLaboral?: any): { sede: string; horario: string; dailyHours: number } {
+  const s = String(espacioLaboral || '').toLowerCase();
+  if (s.includes('vicepresidencia') || /\bvp\b/.test(s)) {
+    return { sede: 'VP (Vicepresidencia)', horario: '08:00 - 18:00', dailyHours: 10 };
   }
-  if (combined.includes('esequibo') || combined.includes('diurn') || combined.includes('mañ') || combined.includes('manana')) {
-    return { sede: 'Esequibo', horario: '09:00 - 16:00' };
+  if (s && s !== 'esequibo' && s !== 'sede central') {
+    return { sede: String(espacioLaboral), horario: '09:00 - 16:00', dailyHours: 7 };
   }
-  return { sede: String(institucion || 'Esequibo'), horario: '09:00 - 16:00' };
+  return { sede: 'Esequibo', horario: '09:00 - 16:00', dailyHours: 7 };
+}
+
+function calcSpanHours(horaEntrada?: string, horaSalida?: string, fallbackHours = 7): number {
+  const inMin = parseHhMmToMinutes(horaEntrada, -1);
+  const outMin = parseHhMmToMinutes(horaSalida, -1);
+  if (inMin >= 0 && outMin > inMin) {
+    return Number(((outMin - inMin) / 60).toFixed(2));
+  }
+  return fallbackHours;
 }
 
 function normalizeShiftLabel(raw: any): string {
@@ -577,8 +603,10 @@ async function computeHoursReport(db: any, startDate?: string, endDate?: string,
   const today = getVenezuelaDateYmd();
   const start = startDate || today;
   const end = endDate || today;
+  const allDates = enumerateYmdRange(start, end);
+  const uniqueMondays = Array.from(new Set(allDates.map((d) => getMondayOfYmd(d)).filter(Boolean)));
 
-  const [{ data: rows }, allUsers] = await Promise.all([
+  const [{ data: rows }, allUsers, weeklyRes] = await Promise.all([
     db
       .from('asistencias')
       .select('*')
@@ -586,23 +614,34 @@ async function computeHoursReport(db: any, startDate?: string, endDate?: string,
       .lte('timestamp', vetDayEndIso(end))
       .order('timestamp', { ascending: true }),
     fetchUsersList(db, true),
+    uniqueMondays.length > 0
+      ? db
+          .from('asys_distribucion_semanal')
+          .select('semana_inicio, user_id, sede_codigo, area_nombre, hora_entrada, hora_salida')
+          .in('semana_inicio', uniqueMondays)
+      : Promise.resolve({ data: [] }),
   ]);
 
   if (!rows || rows.length === 0) return [];
   const lookup = buildUserAliasLookup(allUsers);
-  const allDates = enumerateYmdRange(start, end);
-  const workDaysCount = Math.max(
-    1,
-    allDates.filter((d) => {
-      const dow = getDayOfWeekFromYmd(d);
-      return dow >= 1 && dow <= 5 && d <= today;
-    }).length || allDates.length
-  );
+  const workDates = allDates.filter((d) => {
+    const dow = getDayOfWeekFromYmd(d);
+    return dow >= 1 && dow <= 5 && d <= today;
+  });
+  const effectiveWorkDates = workDates.length > 0 ? workDates : allDates;
+  const workDaysCount = Math.max(1, effectiveWorkDates.length);
+
+  const weeklyVenueMap = new Map<string, any>();
+  (weeklyRes?.data || []).forEach((w: any) => {
+    if (w?.user_id && w?.semana_inicio) {
+      weeklyVenueMap.set(`${String(w.user_id).toLowerCase()}__${String(w.semana_inicio).slice(0, 10)}`, w);
+    }
+  });
 
   const userMap: Record<string, any> = {};
   rows.forEach((r: any) => {
     const matched = lookup.resolve(r.id_usuario, r.nombre_completo);
-    // Excluir usuarios eliminados, suspendidos/inactivos y roles de coordinación/administración
+    // Excluir usuarios eliminados, suspendidos/inactivos, transitorios y roles de coordinación/administración
     if (!matched || String(matched.estado || 'Activo').toLowerCase() === 'inactivo') return;
     if (isLeadershipOrAdminRow(matched)) return;
     const uid = matched.userId || r.id_usuario || 'unknown';
@@ -611,13 +650,18 @@ async function computeHoursReport(db: any, startDate?: string, endDate?: string,
         userId: uid,
         name: matched?.name || r.nombre_completo || uid,
         institucion: matched?.institucion || r.institucion || 'Sede Central',
+        espacioLaboral: matched?.espacioLaboral || 'Esequibo',
         turno: matched?.turno || r.turno || 'Mañana',
         retardosCount: 0,
+        sinSalidaCount: 0,
         byDay: {} as Record<string, Array<{ tsMs: number; tipo: string; estado?: string }>>,
       };
     }
     if (String(r.tipo || '').toLowerCase() === 'entrada' && String(r.estado || '').toLowerCase().includes('retardo')) {
       userMap[uid].retardosCount++;
+    }
+    if (isAutoCloseRecord(r.tipo, r.estado)) {
+      userMap[uid].sinSalidaCount++;
     }
     const rawTs = r.timestamp || r.created_at;
     const ymd = rawTs ? getVenezuelaDateYmd(rawTs) : '';
@@ -637,15 +681,49 @@ async function computeHoursReport(db: any, startDate?: string, endDate?: string,
       totalMs += computePairedHoursMillis(u.byDay[d]);
     }
     const totalHours = Number((totalMs / (1000 * 60 * 60)).toFixed(2));
+
+    // Calcular horas hábiles esperadas y efectividad según el espacio laboral asignado cada semana
+    let expectedHours = 0;
+    const venuesSet = new Set<string>();
+    for (const d of effectiveWorkDates) {
+      const monday = getMondayOfYmd(d);
+      const wk = weeklyVenueMap.get(`${String(u.userId).toLowerCase()}__${monday}`);
+      if (wk?.sede_codigo) {
+        const code = String(wk.sede_codigo).toUpperCase();
+        if (code === 'VICEPRESIDENCIA') {
+          venuesSet.add('VP (Vicepresidencia)');
+          expectedHours += calcSpanHours(wk.hora_entrada, wk.hora_salida, 10);
+        } else if (code === 'ESEQUIBO') {
+          venuesSet.add('Esequibo');
+          expectedHours += calcSpanHours(wk.hora_entrada, wk.hora_salida, 7);
+        } else {
+          venuesSet.add(wk.area_nombre || code);
+          expectedHours += calcSpanHours(wk.hora_entrada, wk.hora_salida, 7);
+        }
+      } else {
+        const def = inferDefaultVenueLabel(u.espacioLaboral);
+        venuesSet.add(def.sede);
+        expectedHours += def.dailyHours;
+      }
+    }
+    const horasHabilesEsperadas = Number(expectedHours.toFixed(2));
+    const efectividadPct =
+      horasHabilesEsperadas > 0 ? Math.min(100, Math.round((totalHours / horasHabilesEsperadas) * 100)) : 0;
+    const areaTrabajo = Array.from(venuesSet).join(' / ') || u.espacioLaboral || 'Esequibo';
+
     return {
       userId: u.userId,
       name: u.name,
       institucion: u.institucion,
       turno: u.turno,
+      areaTrabajo,
       daysWorked,
       absentDaysCount,
       retardosCount: u.retardosCount || 0,
+      sinSalidaCount: u.sinSalidaCount || 0,
       totalHours,
+      horasHabilesEsperadas,
+      efectividadPct: `${efectividadPct}%`,
       areas: areaFilter || ['Todas'],
     };
   });
@@ -793,6 +871,9 @@ async function computeCompleteAttendanceReport(
     semana: string;
     sedeSemanal: string;
     horarioSemanal: string;
+    horasTrabajadasDia: number;
+    horasHabilesDia: number;
+    efectividadDia: string;
     tipoDia: string;
     horaEntrada: string;
     horaSalida: string;
@@ -875,28 +956,45 @@ async function computeCompleteAttendanceReport(
       const wkAssign = weeklyVenueMap.get(`${String(userId).toLowerCase()}__${weekMonday}`);
       let sedeSemanal: string;
       let horarioSemanal: string;
-      let resolvedInstitucion = user.institucion || 'Sede Central';
+      let horasHabilesDia = 7;
+
+      // Mantener SIEMPRE intacta la Institución de Procedencia y el Turno (Mañana/Tarde/Mixto/Completo)
+      const institucionProcedencia = user.institucion || 'Sede Central';
 
       if (wkAssign?.sede_codigo) {
         const code = String(wkAssign.sede_codigo).toUpperCase();
         if (code === 'ESEQUIBO') {
           sedeSemanal = 'Esequibo';
           horarioSemanal = `${wkAssign.hora_entrada || '09:00'} - ${wkAssign.hora_salida || '16:00'}`;
-          resolvedInstitucion = 'Esequibo (9:00 AM - 4:00 PM)';
+          horasHabilesDia = calcSpanHours(wkAssign.hora_entrada, wkAssign.hora_salida, 7);
         } else if (code === 'VICEPRESIDENCIA') {
           sedeSemanal = 'VP (Vicepresidencia)';
           horarioSemanal = `${wkAssign.hora_entrada || '08:00'} - ${wkAssign.hora_salida || '18:00'}`;
-          resolvedInstitucion = 'Vicepresidencia (8:00 AM - 6:00 PM)';
+          horasHabilesDia = calcSpanHours(wkAssign.hora_entrada, wkAssign.hora_salida, 10);
         } else {
           sedeSemanal = wkAssign.area_nombre || code;
           horarioSemanal = `${wkAssign.hora_entrada || '09:00'} - ${wkAssign.hora_salida || '16:00'}`;
-          resolvedInstitucion = wkAssign.area_nombre || code;
+          horasHabilesDia = calcSpanHours(wkAssign.hora_entrada, wkAssign.hora_salida, 7);
         }
       } else {
-        const inferred = inferDefaultVenueLabel(user.institucion, user.turno);
+        const inferred = inferDefaultVenueLabel(user.espacioLaboral);
         sedeSemanal = inferred.sede;
         horarioSemanal = inferred.horario;
+        horasHabilesDia = inferred.dailyHours;
       }
+
+      const dayRecs = hasRecords ? [...(attMap.get(key) || [])].sort((a, b) => a.tsMs - b.tsMs) : [];
+      const dayPairedMs = hasRecords ? computePairedHoursMillis(dayRecs) : 0;
+      const horasTrabajadasDia = Number((dayPairedMs / (1000 * 60 * 60)).toFixed(2));
+      const efectividadDia =
+        horasHabilesDia > 0 && horasTrabajadasDia > 0
+          ? `${Math.min(100, Math.round((horasTrabajadasDia / horasHabilesDia) * 100))}%`
+          : status.startsWith('Presente') || status.startsWith('Sin Salida')
+            ? 'En curso'
+            : '0%';
+
+      const obsParts = [`Área: ${sedeSemanal} (${horarioSemanal})`];
+      if (comentarios) obsParts.push(comentarios);
 
       report.push({
         date: dateStr,
@@ -904,14 +1002,17 @@ async function computeCompleteAttendanceReport(
         semana: semanaLabel,
         sedeSemanal,
         horarioSemanal,
+        horasTrabajadasDia,
+        horasHabilesDia,
+        efectividadDia,
         tipoDia: duty ? duty.categoria || 'Guardia' : 'Día Laborable Normal (L-V)',
         horaEntrada,
         horaSalida,
         name: user.name || userId,
-        institucion: resolvedInstitucion,
-        turno: user.turno || 'N/A',
+        institucion: institucionProcedencia,
+        turno: user.turno || 'Mañana',
         status,
-        comentarios,
+        comentarios: obsParts.join(' | '),
       });
     });
   }
@@ -1263,7 +1364,7 @@ async function computeAbsentees(db: any, users: any[]) {
 
   const checkedIds = new Set((entries || []).map((e: any) => String(e.id_usuario)));
   return users
-    .filter((u) => u.estado === 'Activo' && !String(u.role).toLowerCase().includes('superadmin'))
+    .filter((u) => u.estado === 'Activo' && !String(u.role).toLowerCase().includes('superadmin') && !isTransitorioRow(u))
     .filter(
       (u) =>
         !checkedIds.has(String(u.userId)) &&
@@ -1868,13 +1969,8 @@ export async function handleAsysAction(
             .maybeSingle();
           if (wkRow) {
             weeklyAssign = wkRow;
-            resolvedInstitucion =
-              wkRow.sede_codigo === 'ESEQUIBO'
-                ? 'Esequibo (9:00 AM - 4:00 PM)'
-                : wkRow.sede_codigo === 'VICEPRESIDENCIA'
-                  ? 'Vicepresidencia (8:00 AM - 6:00 PM)'
-                  : (wkRow.area_nombre || wkRow.sede_codigo);
-            resolvedTurno = wkRow.hora_salida >= '18:00' ? 'COMPLETO' : 'Diurno';
+            // Mantener intactos resolvedInstitucion (procedencia) y resolvedTurno (Mañana/Tarde/Mixto/Completo).
+            // weeklyAssign se usa internamente para delimitar horario oficial, GPS y tolerancia del espacio laboral.
           }
         }
       } catch { }

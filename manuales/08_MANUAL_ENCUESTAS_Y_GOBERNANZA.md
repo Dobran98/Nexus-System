@@ -14,8 +14,12 @@
 - **Editar / Suspender Acceso en 1 Clic / Eliminar:**
   - Suspender un acceso bloquea inmediatamente el inicio de sesión (`is_active = false`) y retira al usuario de la nómina y asistencia activas.
   - Tanto las bajas como las suspensiones trasladan el historial del usuario al **Archivo Histórico (exclusivo Fundador Dev)** para nunca perder trazabilidad ni contaminar los reportes vigentes.
-- **Descargar Nómina (`.xlsx`):** Exporta todo el personal activo desde **Coordinador General hacia abajo**, excluyendo automáticamente cuentas `Superadmin` y `Fundador Dev`.
-- **Descargar Asistencia (`.xlsx`):** Permite elegir **Día específico**, **Semana actual**, **Mes actual** o **Rango de fechas**, exportando **exclusivamente Operadores y Analistas** con 2 hojas (*Asistencia Detallada* y *Resumen por Operador* con columnas de `Retardos` y `Sin Salida`).
+- **Rol `Visitante / Transitorio` (`transitorio`):** Rol dedicado para personal que permanece en el sistema exclusivamente por tema de nómina y no hace vida en sala (excluido automáticamente de asistencia, ausencias y semáforo Oriana, incluido al elegir **Nómina Completa** o activar el filtro **Transitorios / Visitantes**).
+- **Centro Unificado de Descargas Excel (Idéntico en `/users` y en ASYS):**
+  - **Descargar Nómina (`.xlsx`):** Con botones para incluir o excluir roles (`Operadores/Analistas`, `Supervisores`, `Coordinadores`, `Coord. General`, `Admins`, `Transitorios/Visitantes`), presets rápidos y filtro por turno (`Mañana`, `Tarde`, `Mixto`, `COMPLETO`), excluyendo siempre Superadmin, Fundador y suspendidos.
+  - **Descargar Asistencia (`.xlsx`):** Día, semana, mes o rango de fechas con 3 hojas (*Asistencia Detallada*, *Ubicación por Semana*, *Resumen por Operador*), preservando **Institución de Procedencia**, **Turno** y **Área de Trabajo (`Esequibo` / `VP`)**.
+  - **Descargar Horas y Efectividad (`.xlsx`):** Horas trabajadas vs. horas hábiles esperadas según espacio laboral y `% Efectividad Horaria`.
+  - **Descargar Justificantes y Cierres (`.xlsx`):** Salidas anticipadas y cierres nocturnos.
 - **Archivo Histórico Dev (exclusivo Fundador Dev):** Consulta y exportación de usuarios eliminados/suspendidos y su histórico de asistencias archivadas.
 - **Liberar Cooldown (7 Días):** Desbloquea la edición del perfil en `/profile` cuando se requiere un cambio urgente.
 
