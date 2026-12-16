@@ -49,6 +49,10 @@ export function NotificationCenter() {
   // Cargar notificaciones desde la API
   const fetchNotificaciones = async () => {
     try {
+      if (typeof window !== 'undefined') {
+        const p = window.location.pathname || '';
+        if (p.startsWith('/login') || p.startsWith('/unauthorized')) return;
+      }
       setLoading(true);
       const res = await fetch('/api/notificaciones');
       if (res.ok) {

@@ -81,6 +81,8 @@ interface StaffItem {
     hora_salida: string;
     area_nombre: string;
   } | null;
+  ackStatus?: 'confirmado' | 'pendiente' | 'no_enviado';
+  ackAt?: string;
 }
 
 interface DraftRow {
@@ -95,6 +97,8 @@ interface DraftRow {
   modo_asignacion: 'manual' | 'automatica';
   notas: string;
   prevSede: string;
+  ackStatus: 'confirmado' | 'pendiente' | 'no_enviado';
+  ackAt: string;
 }
 
 function addDaysYmd(ymd: string, days: number): string {
@@ -137,6 +141,7 @@ export function AsysWeeklyScheduleButton() {
   const [justFilter, setJustFilter] = useState<'PENDIENTES' | 'TODAS' | 'JUSTIFICADA' | 'NO_JUSTIFICADA' | 'SIN_SALIDA'>('PENDIENTES');
   const [justObsById, setJustObsById] = useState<Record<number, string>>({});
   const [issueWarnById, setIssueWarnById] = useState<Record<number, boolean>>({});
+  const [regExitTimeById, setRegExitTimeById] = useState<Record<number, string>>({});
   const [reviewingId, setReviewingId] = useState<number | null>(null);
   const [runningNightClose, setRunningNightClose] = useState(false);
 
@@ -189,6 +194,8 @@ export function AsysWeeklyScheduleButton() {
         modo_asignacion: st.assignment?.modo_asignacion || 'manual',
         notas: st.assignment?.notas || '',
         prevSede: st.prevWeek?.sede_codigo || '',
+        ackStatus: st.ackStatus || 'no_enviado',
+        ackAt: st.ackAt || '',
       }));
       setDrafts(rows);
     } catch (err: any) {
@@ -420,6 +427,32 @@ export function AsysWeeklyScheduleButton() {
     );
   };
 
+  const handleRegularizeNoExit = async (item: JustificationItem) => {
+    const exitTime = regExitTimeById[item.id] || '16:00';
+    setReviewingId(item.id);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/asys/weekly-schedule', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'regularize_no_exit',
+          attendanceId: item.id,
+          exitTime,
+          observacion: justObsById[item.id] ?? '',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Error regularizando salida.');
+      setFeedback({ type: 'success', text: data.message });
+      await fetchWeek(weekMonday || undefined);
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: err?.message || 'Error al regularizar salida.' });
+    } finally {
+      setReviewingId(null);
+    }
+  };
+
   const handleReviewJustification = async (item: JustificationItem, decision: 'Justificada' | 'No Justificada') => {
     setReviewingId(item.id);
     setFeedback(null);
@@ -537,7 +570,9 @@ export function AsysWeeklyScheduleButton() {
     const vp = drafts.filter((d) => d.sede_codigo === 'VICEPRESIDENCIA').length;
     const other = drafts.filter((d) => d.sede_codigo && d.sede_codigo !== 'ESEQUIBO' && d.sede_codigo !== 'VICEPRESIDENCIA').length;
     const unassigned = drafts.filter((d) => !d.sede_codigo).length;
-    return { total: drafts.length, eseq, vp, other, unassigned };
+    const confirmed = drafts.filter((d) => d.ackStatus === 'confirmado').length;
+    const notified = drafts.filter((d) => d.ackStatus !== 'no_enviado').length;
+    return { total: drafts.length, eseq, vp, other, unassigned, confirmed, notified };
   }, [drafts]);
 
   const filteredDrafts = useMemo(() => {
@@ -752,9 +787,9 @@ export function AsysWeeklyScheduleButton() {
                       <div className="text-xl font-extrabold text-violet-300">{counts.vp}</div>
                     </div>
                     <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-800/40">
-                      <div className="text-[11px] text-amber-300">Áreas Custom / Sin Asignar</div>
-                      <div className="text-xl font-extrabold text-amber-300">
-                        {counts.other} / <span className="text-slate-400">{counts.unassigned}</span>
+                      <div className="text-[11px] text-amber-300">Confirmados / Notificados</div>
+                      <div className="text-xl font-extrabold text-emerald-300">
+                        {counts.confirmed} <span className="text-slate-400 text-sm">/ {counts.notified}</span>
                       </div>
                     </div>
                   </div>
@@ -844,6 +879,7 @@ export function AsysWeeklyScheduleButton() {
                             <th className="px-3 py-2.5">Entrada</th>
                             <th className="px-3 py-2.5">Salida</th>
                             <th className="px-3 py-2.5">Origen</th>
+                            <th className="px-3 py-2.5">Lectura</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800/80">
@@ -949,6 +985,25 @@ export function AsysWeeklyScheduleButton() {
                                   </span>
                                 ) : (
                                   <span className="text-slate-500 text-[10px]">Pendiente</span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2">
+                                {row.ackStatus === 'confirmado' ? (
+                                  <span
+                                    title={row.ackAt ? `Confirmado el ${row.ackAt}` : 'Confirmado'}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-700/70"
+                                  >
+                                    ✓ Visto
+                                  </span>
+                                ) : row.ackStatus === 'pendiente' ? (
+                                  <span
+                                    title={row.ackAt ? `Enviado el ${row.ackAt} · Sin confirmar` : 'Sin confirmar aún'}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-950/80 text-amber-300 border border-amber-700/70"
+                                  >
+                                    ⏳ Pend.
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-600 text-[10px]">—</span>
                                 )}
                               </td>
                             </tr>
@@ -1335,7 +1390,46 @@ export function AsysWeeklyScheduleButton() {
                               {j.notas || 'Sin motivo registrado'}
                             </div>
 
-                            {!isNoExit && (
+                            {isNoExit ? (
+                              j.justificacion_estado === 'Regularizada' ? (
+                                <div className="text-xs text-emerald-300 font-semibold flex items-center gap-1.5">
+                                  <CheckCircle2 className="w-4 h-4" />
+                                  <span>{j.justificacion_observacion || 'Salida ya regularizada'}</span>
+                                </div>
+                              ) : (
+                                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <label className="text-[11px] text-slate-300 font-semibold">Hora real salida:</label>
+                                    <input
+                                      type="time"
+                                      value={regExitTimeById[j.id] || '16:00'}
+                                      onChange={(e) =>
+                                        setRegExitTimeById((prev) => ({ ...prev, [j.id]: e.target.value }))
+                                      }
+                                      className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-indigo-700/70 text-xs text-white"
+                                    />
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={justObsById[j.id] ?? ''}
+                                    onChange={(e) =>
+                                      setJustObsById((prev) => ({ ...prev, [j.id]: e.target.value }))
+                                    }
+                                    placeholder="Motivo / nota de regularización (opcional)..."
+                                    className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white outline-none focus:border-indigo-500"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={reviewingId === j.id}
+                                    onClick={() => handleRegularizeNoExit(j)}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold disabled:opacity-50"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    {reviewingId === j.id ? 'Guardando...' : 'Regularizar Salida'}
+                                  </button>
+                                </div>
+                              )
+                            ) : (
                               <div className="flex flex-wrap items-center gap-2.5 pt-1">
                                 <input
                                   type="text"

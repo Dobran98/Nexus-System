@@ -1534,6 +1534,158 @@ export async function handleOrianaAction(
       };
     }
 
+    // ── 26. EDICIÓN AUDITADA DE REPORTES DEL DÍA (COORDINADOR / ADMIN) ───────
+    case 'editarRegistroAuditado': {
+      const payload = args[0] || body;
+      const registroId = Number(payload?.registroId || payload?.rowId || payload?.id);
+      const motivo = String(payload?.motivo || payload?.reason || '').trim();
+      const editorEmail = String(payload?.editorEmail || body?.editorEmail || 'Coordinación').trim();
+      const editorRole = String(payload?.editorRole || body?.editorRole || 'Coordinador').trim();
+
+      if (!Number.isFinite(registroId) || registroId <= 0) {
+        return { success: false, message: 'ID de registro inválido.' };
+      }
+      if (motivo.length < 5) {
+        return { success: false, message: 'Debe indicar el motivo de la corrección auditada (mínimo 5 caracteres).' };
+      }
+
+      const { data: beforeRow, error: fetchErr } = await db
+        .from('registros')
+        .select('*')
+        .eq('id', registroId)
+        .maybeSingle();
+      if (fetchErr || !beforeRow) {
+        return { success: false, message: 'Registro no encontrado en Oriana.' };
+      }
+
+      const newEfec =
+        payload.efectivas !== undefined && payload.efectivas !== ''
+          ? Math.max(0, Number(payload.efectivas) || 0)
+          : Number(beforeRow.llamadas_efectivas ?? 0);
+      const newFallidas =
+        payload.fallidas !== undefined && payload.fallidas !== ''
+          ? Math.max(0, Number(payload.fallidas) || 0)
+          : Number(beforeRow.llamadas_incidencias ?? 0);
+      const newTotales = newEfec + newFallidas;
+      const newCampana =
+        payload.campana !== undefined && String(payload.campana).trim() !== ''
+          ? String(payload.campana).trim()
+          : beforeRow.campana;
+      const newObs =
+        payload.observaciones !== undefined
+          ? String(payload.observaciones).trim()
+          : beforeRow.observaciones || '';
+
+      const patchData: Record<string, any> = {
+        llamadas_efectivas: newEfec,
+        llamadas_incidencias: newFallidas,
+        llamadas_totales: newTotales,
+        campana: newCampana,
+        observaciones: newObs
+          ? `${newObs} [Editado por ${editorEmail}: ${motivo}]`
+          : `[Editado por ${editorEmail}: ${motivo}]`,
+      };
+
+      const { data: afterRow, error: updErr } = await db
+        .from('registros')
+        .update(patchData)
+        .eq('id', registroId)
+        .select('*')
+        .single();
+      if (updErr) return { success: false, message: 'Error actualizando registro: ' + updErr.message };
+
+      await db.from('oriana_audit_edits').insert({
+        registro_id: registroId,
+        edited_by: editorEmail,
+        edited_role: editorRole,
+        reason: motivo,
+        before_data: {
+          llamadas_efectivas: beforeRow.llamadas_efectivas,
+          llamadas_incidencias: beforeRow.llamadas_incidencias,
+          llamadas_totales: beforeRow.llamadas_totales,
+          campana: beforeRow.campana,
+          observaciones: beforeRow.observaciones,
+        },
+        after_data: {
+          llamadas_efectivas: afterRow?.llamadas_efectivas ?? newEfec,
+          llamadas_incidencias: afterRow?.llamadas_incidencias ?? newFallidas,
+          llamadas_totales: afterRow?.llamadas_totales ?? newTotales,
+          campana: afterRow?.campana ?? newCampana,
+          observaciones: afterRow?.observaciones ?? patchData.observaciones,
+        },
+      });
+
+      return {
+        success: true,
+        message: `Registro #${registroId} corregido y auditado (${newEfec} efectivas + ${newFallidas} fallidas = ${newTotales} totales).`,
+      };
+    }
+
+    case 'obtenerHistorialEdiciones': {
+      const regId = args[0] ? Number(args[0]) : null;
+      let q = db.from('oriana_audit_edits').select('*').order('created_at', { ascending: false }).limit(50);
+      if (regId) q = q.eq('registro_id', regId);
+      const { data } = await q;
+      return data || [];
+    }
+
+    // ── 27. BOT PRIVADO DE TELEGRAM (PIN DE VINCULACIÓN Y AUTORIZADOS) ───────
+    case 'generarPinBotPrivado': {
+      const actor = args[0] || body || {};
+      const userId = String(actor.userId || actor.id || '').trim() || 'coord';
+      const userEmail = String(actor.email || actor.userEmail || '').trim().toLowerCase();
+      const userRole = String(actor.role || actor.userRole || 'Coordinador').trim();
+      const roleLow = userRole.toLowerCase();
+      const allowed =
+        roleLow.includes('admin') ||
+        roleLow.includes('coord') ||
+        roleLow.includes('super') ||
+        roleLow.includes('fundador') ||
+        roleLow.includes('dev');
+      if (!allowed || !userEmail) {
+        return { success: false, message: 'Solo Administradores y Coordinadores pueden vincular el Bot Privado.' };
+      }
+
+      const pin = String(Math.floor(100000 + Math.random() * 900000));
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      const { error } = await db.from('oriana_bot_link_pins').insert({
+        pin,
+        user_id: userId,
+        user_email: userEmail,
+        user_role: userRole,
+        expires_at: expiresAt,
+        used: false,
+      });
+      if (error) return { success: false, message: 'Error generando PIN: ' + error.message };
+      return {
+        success: true,
+        pin,
+        expiresAt,
+        command: `/vincular ${pin}`,
+        message: `PIN generado (${pin}, válido por 10 minutos). Envíalo en chat privado al bot con: /vincular ${pin}`,
+      };
+    }
+
+    case 'obtenerBotAutorizados': {
+      const { data } = await db
+        .from('oriana_bot_autorizados')
+        .select('*')
+        .eq('activo', true)
+        .order('linked_at', { ascending: false });
+      return data || [];
+    }
+
+    case 'revocarBotAutorizado': {
+      const chatId = String(args[0] || body?.chatId || '').trim();
+      if (!chatId) return { success: false, message: 'Chat ID requerido.' };
+      const { error } = await db
+        .from('oriana_bot_autorizados')
+        .update({ activo: false })
+        .eq('chat_id', chatId);
+      if (error) return { success: false, message: error.message };
+      return { success: true, message: 'Acceso al Bot Privado revocado correctamente.' };
+    }
+
     case 'instalarTriggersReportes': {
       return {
         success: true,

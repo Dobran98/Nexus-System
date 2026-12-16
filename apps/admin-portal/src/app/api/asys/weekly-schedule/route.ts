@@ -114,11 +114,11 @@ export async function GET(req: NextRequest) {
 
     const db = auth.db;
     const since30d = `${addDaysYmd(getTodayVetYmd(), -30)}T00:00:00-04:00`;
-    const [sedesRes, areasRes, usersRes, profilesRes, distRes, prevDistRes, justRes] = await Promise.all([
+    const [sedesRes, areasRes, usersRes, profilesRes, distRes, prevDistRes, justRes, ackRes] = await Promise.all([
       (db.from('asys_sedes_horarios') as any).select('*').eq('activo', true).order('tipo', { ascending: false }).order('codigo', { ascending: true }),
       (db.from('areas_trabajo') as any).select('id_area, nombre_area').order('id_area', { ascending: true }),
       (db.from('usuarios') as any)
-        .select('user_id, id_user, usuario, email, nombre_apellido, rol, sub_rol, turno, institucion, estado, areas_ids')
+        .select('user_id, id_user, usuario, email, nombre_apellido, rol, sub_rol, turno, institucion, espacio_laboral, estado, areas_ids')
         .order('nombre_apellido', { ascending: true }),
       (db.from('profiles') as any).select('id, is_active'),
       (db.from('asys_distribucion_semanal') as any).select('*').eq('semana_inicio', weekMonday),
@@ -129,7 +129,25 @@ export async function GET(req: NextRequest) {
         .or('estado.eq.Salida Anticipada,tipo.eq.Cierre Automático,estado.ilike.%Sin Salida%')
         .order('timestamp', { ascending: false })
         .limit(200),
+      (db.from('nexus_notificaciones') as any)
+        .select('user_id, estado, completada_en, created_at, metadata')
+        .eq('modulo', 'asys')
+        .eq('tipo', 'horario')
+        .order('created_at', { ascending: false })
+        .limit(400),
     ]);
+
+    const ackByUid = new Map<string, { status: 'confirmado' | 'pendiente'; at: string }>();
+    (ackRes?.data || []).forEach((n: any) => {
+      if (!n?.user_id || n?.metadata?.semana_inicio !== weekMonday) return;
+      const uidKey = String(n.user_id).toLowerCase();
+      if (ackByUid.has(uidKey)) return; // más reciente primero
+      const isDone = String(n.estado || '').toLowerCase() === 'completada';
+      ackByUid.set(uidKey, {
+        status: isDone ? 'confirmado' : 'pendiente',
+        at: formatVetDateTime(isDone ? (n.completada_en || n.created_at) : n.created_at),
+      });
+    });
 
     const inactiveIds = new Set<string>();
     (profilesRes.data || []).forEach((p: any) => {
@@ -159,6 +177,7 @@ export async function GET(req: NextRequest) {
         const uidKey = String(u.user_id).toLowerCase();
         const assigned = currentAssignments.get(uidKey) || null;
         const prev = prevAssignments.get(uidKey) || null;
+        const ack = ackByUid.get(uidKey) || null;
         return {
           userId: String(u.user_id),
           usuario: u.usuario || '',
@@ -167,6 +186,8 @@ export async function GET(req: NextRequest) {
           subRol: u.sub_rol || 'Operador/a',
           turnoBase: u.turno || 'Mañana',
           institucionBase: u.institucion || 'Sede Central',
+          ackStatus: ack ? ack.status : 'no_enviado',
+          ackAt: ack ? ack.at : '',
           assignment: assigned
             ? {
                 sede_codigo: assigned.sede_codigo,
@@ -335,6 +356,58 @@ export async function POST(req: NextRequest) {
       const { error } = await (db.from('asys_sedes_horarios') as any).update({ activo: false }).eq('codigo', codigo);
       if (error) throw error;
       return NextResponse.json({ success: true, message: `Horario de área "${codigo}" desactivado.` });
+    }
+
+    if (action === 'regularize_no_exit') {
+      const attendanceId = Number(body.attendanceId);
+      const exitTime = String(body.exitTime || '16:00').trim().slice(0, 5);
+      const observacion = String(body.observacion || '').trim();
+      if (!Number.isFinite(attendanceId) || attendanceId <= 0 || !/^\d{2}:\d{2}$/.test(exitTime)) {
+        return NextResponse.json({ success: false, error: 'ID de registro y hora de salida (HH:MM) requeridos.' }, { status: 400 });
+      }
+
+      const { data: attRow, error: fetchErr } = await (db.from('asistencias') as any)
+        .select('id, id_usuario, nombre_completo, turno, institucion, timestamp')
+        .eq('id', attendanceId)
+        .maybeSingle();
+      if (fetchErr || !attRow) {
+        return NextResponse.json({ success: false, error: 'Registro de cierre automático no encontrado.' }, { status: 404 });
+      }
+
+      const origDateYmd = new Intl.DateTimeFormat('en-CA', {
+        timeZone: VET_TZ,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(attRow.timestamp));
+      const exitIso = `${origDateYmd}T${exitTime}:00-04:00`;
+
+      const { error: insErr } = await (db.from('asistencias') as any).insert({
+        id_usuario: attRow.id_usuario,
+        nombre_completo: attRow.nombre_completo,
+        turno: attRow.turno || 'Mañana',
+        institucion: attRow.institucion || 'Sede Central',
+        tipo: 'Salida',
+        estado: 'Salida Regularizada',
+        notas: `Salida regularizada por ${actor} (${exitTime} VET)${observacion ? `: ${observacion}` : ''}`,
+        distancia: 0,
+        timestamp: exitIso,
+      });
+      if (insErr) throw insErr;
+
+      await (db.from('asistencias') as any)
+        .update({
+          justificacion_estado: 'Regularizada',
+          justificacion_revisada_por: actor,
+          justificacion_revisada_at: new Date().toISOString(),
+          justificacion_observacion: `Salida regularizada a las ${exitTime} VET${observacion ? ` · ${observacion}` : ''}`,
+        })
+        .eq('id', attendanceId);
+
+      return NextResponse.json({
+        success: true,
+        message: `Salida de ${attRow.nombre_completo} (${origDateYmd}) regularizada a las ${exitTime} VET.`,
+      });
     }
 
     if (action === 'review_justification') {

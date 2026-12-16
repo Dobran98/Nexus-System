@@ -41,8 +41,14 @@ export async function POST(
     const sessionContext = { isSuperAdmin, isAdmin, email: requesterEmail, user: authUser, supabaseClient };
     const result = await handleAsysAction(action, args, body, sessionContext);
     if (result && typeof result === 'object' && result.success === false) {
+      // No registrar validaciones de negocio normales como errores del sistema
+      const isBusinessValidation = Boolean(result.requiresEarlyExitReason);
       const errMsg = String(result.error || result.message || `Fallo en acción ASYS:${action}`);
-      if (!errMsg.toLowerCase().includes('contraseña') && !errMsg.toLowerCase().includes('credenciales')) {
+      if (
+        !isBusinessValidation &&
+        !errMsg.toLowerCase().includes('contraseña') &&
+        !errMsg.toLowerCase().includes('credenciales')
+      ) {
         void recordErrorLog(
           {
             module: 'asys',

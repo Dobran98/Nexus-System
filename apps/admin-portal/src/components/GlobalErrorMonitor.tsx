@@ -107,6 +107,12 @@ export function GlobalErrorMonitor() {
     const handleMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
       const d = event.data;
+      if (d && d.type === 'NEXUS_SESSION_EXPIRED') {
+        if (!window.location.pathname.startsWith('/login')) {
+          window.location.href = '/login?expired=1';
+        }
+        return;
+      }
       if (d && d.type === 'NEXUS_REPORT_ERROR' && d.message) {
         sendErrorReport({
           module: d.module,
@@ -139,10 +145,14 @@ export function GlobalErrorMonitor() {
           const apiPath = parsedUrl.pathname;
           const actionParam = parsedUrl.searchParams.get('action');
 
-          // Ignorar 401 esperados en /login o verificaciones iniciales de /api/auth/me
+          // Ignorar 401 esperados en /login o endpoints de sondeo al cerrar sesión
+          const isBackgroundPoll = apiPath === '/api/notificaciones' || apiPath === '/api/encuestas';
           const isExpectedUnauth =
             res.status === 401 &&
-            (window.location.pathname.startsWith('/login') || apiPath === '/api/auth/me');
+            (window.location.pathname.startsWith('/login') ||
+              window.location.pathname.startsWith('/unauthorized') ||
+              apiPath === '/api/auth/me' ||
+              isBackgroundPoll);
 
           if (!isExpectedUnauth) {
             const actionLabel = actionParam ? `${method} ${apiPath}?action=${actionParam}` : `${method} ${apiPath}`;
@@ -182,13 +192,18 @@ export function GlobalErrorMonitor() {
       } catch (netErr: any) {
         if (isInternalApi && netErr?.name !== 'AbortError') {
           const parsedUrl = new URL(urlStr, window.location.origin);
-          sendErrorReport({
-            actionTrigger: `${method} ${parsedUrl.pathname}`,
-            message: netErr?.message || 'Fallo de red al contactar la API',
-            severity: 'critical',
-            source: 'client',
-            context: { apiPath: parsedUrl.pathname, method },
-          });
+          const isPollNoise =
+            (parsedUrl.pathname === '/api/notificaciones' || parsedUrl.pathname === '/api/encuestas') &&
+            ['Failed to fetch', 'Load failed'].includes(String(netErr?.message || ''));
+          if (!isPollNoise && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+            sendErrorReport({
+              actionTrigger: `${method} ${parsedUrl.pathname}`,
+              message: netErr?.message || 'Fallo de red al contactar la API',
+              severity: 'critical',
+              source: 'client',
+              context: { apiPath: parsedUrl.pathname, method },
+            });
+          }
         }
         throw netErr;
       }

@@ -1033,6 +1033,36 @@
                 <p id="dest-msg" style="text-align:center;margin:0;font-weight:700;font-size:12.5px;"></p>
               </div>
 
+              <!-- 7B. BOT PRIVADO DE TELEGRAM PARA BALANCES (SOLO ADMIN / COORDINADORES) -->
+              <div class="glass-card glass-card-padded config-card" data-cfg-group="telegram">
+                <div class="config-card-head">
+                  <h3>
+                    <span class="material-symbols-outlined" style="color:#38bdf8;">smart_toy</span>
+                    Bot Privado Telegram (Solo Admin / Coord.)
+                  </h3>
+                  <span class="badge badge-manana">Chat Privado</span>
+                </div>
+                <p class="muted" style="margin:0;font-size:12.5px;">
+                  Permite a Administradores y Coordinadores consultar <code>/hoy</code>, <code>/semana</code>, <code>/pendientes</code> y <code>/operador</code> en chat privado validando identidad con un PIN de un solo uso.
+                </p>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-primary" onclick="generarPinBotPrivado()" style="flex:1;min-width:170px;">
+                    <span class="material-symbols-outlined">key</span> Generar PIN (10 min)
+                  </button>
+                  <button type="button" class="btn btn-secondary" onclick="activarWebhookBotPrivado()" style="flex:1;min-width:170px;">
+                    <span class="material-symbols-outlined">webhook</span> Activar Webhook
+                  </button>
+                </div>
+                <div id="bot-pin-box" style="display:none;padding:12px 14px;border-radius:12px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.4);font-size:12.5px;color:#e0f2fe;"></div>
+                <div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                    <strong style="font-size:12px;color:var(--on-surface-variant);">Autorizados vinculados:</strong>
+                    <button type="button" class="btn btn-secondary btn-mini" onclick="loadBotAutorizados()">↻ Actualizar</button>
+                  </div>
+                  <div id="bot-auth-list" class="config-scroll-box" style="max-height:160px;display:flex;flex-direction:column;gap:6px;font-size:12px;"></div>
+                </div>
+              </div>
+
               <!-- 8. REGLAS Y SUPER REGLAS DE ACCESO (ANCHO COMPLETO) -->
               <div class="glass-card glass-card-padded config-card config-card-full" data-cfg-group="accesos">
                 <div class="config-card-head">

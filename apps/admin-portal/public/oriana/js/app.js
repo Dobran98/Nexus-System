@@ -185,6 +185,15 @@ window.confirmarIngresoOriana = function() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ args })
           });
+          if (res.status === 401) {
+            try {
+              if (window.parent && window.parent !== window) {
+                window.parent.postMessage({ type: 'NEXUS_SESSION_EXPIRED' }, window.location.origin);
+              }
+              (window.top || window).location.href = '/login?expired=1';
+            } catch (e) {}
+            throw new Error('Sesión expirada. Redirigiendo al login...');
+          }
           const json = await res.json();
           if (!res.ok) {
             throw new Error(json.message || `Error HTTP ${res.status}`);
@@ -563,6 +572,7 @@ window.confirmarIngresoOriana = function() {
 
       tDest = await api.obtenerDestinatarios();
       renderDest();
+      loadBotAutorizados();
 
       tInd = await api.obtenerIndicadores();
       renderInd();
@@ -1675,6 +1685,120 @@ window.confirmarIngresoOriana = function() {
     }
   }
 
+  // ─── BOT PRIVADO TELEGRAM (SOLO ADMIN / COORDINADORES) ──────────────────────
+  async function generarPinBotPrivado() {
+    const box = document.getElementById('bot-pin-box');
+    try {
+      const r = await api.generarPinBotPrivado({
+        userId: cUser?.id || cUser?.u || 'coord',
+        email: cUser?.u || cUser?.n || '',
+        role: cUser?.r || 'Coordinador'
+      });
+      if (!r?.success) {
+        toast.error(r?.message || 'No se pudo generar el PIN.');
+        return;
+      }
+      if (box) {
+        box.style.display = 'block';
+        box.innerHTML = `
+          <div style="font-weight:700;margin-bottom:4px;">🔑 PIN generado (válido por 10 min):</div>
+          <div style="font-size:20px;font-weight:900;letter-spacing:3px;font-family:monospace;color:#38bdf8;">${escHtml(r.pin)}</div>
+          <div style="margin-top:4px;">Envía en chat privado al bot de Oriana: <code style="background:rgba(0,0,0,0.35);padding:2px 6px;border-radius:6px;">${escHtml(r.command)}</code></div>
+        `;
+      }
+      toast.success('PIN de vinculación generado (10 min).');
+    } catch (e) {
+      toast.error('Error generando PIN del Bot Privado.');
+    }
+  }
+
+  async function activarWebhookBotPrivado() {
+    try {
+      const res = await fetch('/api/oriana/telegram-webhook', { method: 'PUT' });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast.error(data.error || 'No se pudo activar el webhook.');
+        return;
+      }
+      toast.success(data.message || 'Webhook activado correctamente.');
+    } catch (e) {
+      toast.error('Error de conexión activando webhook de Telegram.');
+    }
+  }
+
+  async function loadBotAutorizados() {
+    const c = document.getElementById('bot-auth-list');
+    if (!c) return;
+    try {
+      const list = await api.obtenerBotAutorizados();
+      if (!Array.isArray(list) || list.length === 0) {
+        c.innerHTML = '<span style="color:var(--on-surface-variant);">Aún no hay coordinadores vinculados al chat privado.</span>';
+        return;
+      }
+      c.innerHTML = list.map(u => `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);">
+          <div>
+            <strong>${escHtml(u.user_email)}</strong> <span style="opacity:0.7;">(${escHtml(u.user_role)})</span>
+            <div style="font-size:11px;opacity:0.65;">Telegram: ${escHtml(u.telegram_name || '')} ${u.telegram_username ? '@' + escHtml(u.telegram_username) : ''} · Chat ${escHtml(u.chat_id)}</div>
+          </div>
+          <button type="button" class="btn-mini" style="color:var(--danger);" onclick="revocarBotAutorizado('${escHtml(u.chat_id)}')">Revocar</button>
+        </div>
+      `).join('');
+    } catch (e) {
+      c.innerHTML = '<span style="color:var(--on-surface-variant);">Sin acceso a lista de vinculados.</span>';
+    }
+  }
+
+  async function revocarBotAutorizado(chatId) {
+    if (!confirm('¿Revocar acceso al Bot Privado para este chat?')) return;
+    try {
+      const r = await api.revocarBotAutorizado(chatId);
+      if (r?.success) {
+        toast.success(r.message || 'Acceso revocado.');
+        loadBotAutorizados();
+      } else {
+        toast.error(r?.message || 'No se pudo revocar.');
+      }
+    } catch (e) {
+      toast.error('Error revocando acceso.');
+    }
+  }
+
+  // ─── EDICIÓN AUDITADA DE REPORTES (COORDINADOR / ADMIN) ─────────────────────
+  async function editarRegistroAuditadoPrompt(rowId, curEfec, curFall, curCamp) {
+    const newEfStr = prompt(`Corregir Efectivas (Registro #${rowId}):`, String(curEfec ?? 0));
+    if (newEfStr === null) return;
+    const newFaStr = prompt(`Corregir Fallidas / Incidencias (Registro #${rowId}):`, String(curFall ?? 0));
+    if (newFaStr === null) return;
+    const newCamp = prompt(`Campaña / Descripción (Registro #${rowId}):`, String(curCamp ?? ''));
+    if (newCamp === null) return;
+    const motivo = prompt('Motivo obligatorio de la corrección auditada (mínimo 5 caracteres):', '');
+    if (motivo === null) return;
+    if (motivo.trim().length < 5) {
+      toast.error('Debes escribir un motivo de al menos 5 caracteres para auditoría.');
+      return;
+    }
+    try {
+      const r = await api.editarRegistroAuditado({
+        registroId: rowId,
+        efectivas: Number(newEfStr) || 0,
+        fallidas: Number(newFaStr) || 0,
+        campana: newCamp.trim(),
+        motivo: motivo.trim(),
+        editorEmail: cUser?.u || cUser?.n || 'Coordinación',
+        editorRole: cUser?.r || 'Coordinador'
+      });
+      if (r?.success) {
+        toast.success(r.message || 'Registro actualizado y auditado.');
+        loadTablaValidacion('REGULAR');
+      } else {
+        toast.error(r?.message || 'No se pudo corregir el registro.');
+      }
+    } catch (e) {
+      toast.error('Error aplicando corrección auditada.');
+    }
+  }
+
   // ─── TABLAS DE VALIDACIÓN (UNIFICADAS) ──────────────────────────────────────
 
   async function loadTablaValidacion(tipo, pageOverride) {
@@ -1768,9 +1892,14 @@ window.confirmarIngresoOriana = function() {
           <td class="text-center"><input class="input-mini ve" type="number" value="${r.valEfec || ''}" placeholder="—"></td>
           <td class="text-center"><input class="input-mini vi" type="number" value="${r.valInc  || ''}" placeholder="—"></td>
           <td class="text-center">
-            <button class="btn-mini-save" onclick="saveRowValidacion(${r.rowId}, this, '.ve', '.vi')">
-              <span class="material-symbols-outlined">save</span>
-            </button>
+            <div style="display:flex;gap:4px;justify-content:center;">
+              <button class="btn-mini-save" onclick="saveRowValidacion(${r.rowId}, this, '.ve', '.vi')" title="Guardar validación">
+                <span class="material-symbols-outlined">save</span>
+              </button>
+              <button class="btn-mini-save" style="background:rgba(245,158,11,0.18);color:#fbbf24;border-color:rgba(245,158,11,0.4);" onclick="editarRegistroAuditadoPrompt(${r.rowId}, ${Number(r.efectivas) || 0}, ${Number(r.incidencias) || 0}, '${String(r.campana || '').replace(/'/g, "\\'")}')" title="Corrección auditada (Admin / Coordinador)">
+                <span class="material-symbols-outlined">edit</span>
+              </button>
+            </div>
           </td>
         </tr>`;
     });

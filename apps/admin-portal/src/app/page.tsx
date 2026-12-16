@@ -27,14 +27,17 @@ import { ModuleGovernanceButton } from '@/components/ModuleGovernanceButton';
 import { ErrorLogsButton } from '@/components/ErrorLogsButton';
 import { ModuleManualButton } from '@/components/ModuleManualButton';
 import { WorkstationQuickActions } from '@/components/WorkstationQuickActions';
-import { getGovernanceConfigAsync } from '@/lib/moduleFlags';
+import { DevCommandCenterButton, DevImpersonationBanner } from '@/components/DevCommandCenterButton';
+import { ALL_NEXUS_ROLES, getGovernanceConfigAsync, NexusRoleKey } from '@/lib/moduleFlags';
 import {
   canAccessModal,
   checkModuleAccess,
   getUserRbacContext,
   isFounderEmail,
+  UserRbacContext,
 } from '@/lib/rbac';
 import { createSupabaseServerClient } from '@intranet/auth/server';
+import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 export default async function AdminHomePage() {
@@ -287,23 +290,49 @@ export default async function AdminHomePage() {
   }
 
   // Contexto RBAC oficial y Gobernanza persistente en Supabase
-  const [rbac, governance] = await Promise.all([
+  const [realRbac, governance] = await Promise.all([
     getUserRbacContext(supabase, user),
     getGovernanceConfigAsync(supabase),
   ]);
 
   const userEmail = (user?.email || '').toLowerCase();
-  const isBrando = isFounderEmail(userEmail) || rbac.isFundadorDev;
+  const realIsFundadorDev = isFounderEmail(userEmail) || realRbac.isFundadorDev;
+
+  // Simulador "Ver como otro rol" (ESTRICTAMENTE exclusivo para Fundador Dev real)
+  let simulatedRole: NexusRoleKey | null = null;
+  if (realIsFundadorDev) {
+    const rawSim = cookies().get('nexus_dev_impersonate_role')?.value || '';
+    const validSim = ALL_NEXUS_ROLES.some((r) => r.key === rawSim && r.key !== 'fundador_dev');
+    if (validSim) {
+      simulatedRole = rawSim as NexusRoleKey;
+    }
+  }
+
+  const rbac: UserRbacContext = simulatedRole
+    ? {
+        userId: realRbac.userId,
+        email: realRbac.email,
+        roleNames: [simulatedRole],
+        normalizedRoles: [simulatedRole],
+        isFundadorDev: false,
+        isSuperAdmin: simulatedRole === 'superadmin',
+        isAdminOrCoord: ['superadmin', 'admin', 'coordinador_general', 'coordinador'].includes(simulatedRole),
+        isSupervisorOrAbove: ['superadmin', 'admin', 'coordinador_general', 'coordinador', 'supervisor'].includes(simulatedRole),
+      }
+    : realRbac;
+
+  const isBrando = simulatedRole ? false : realIsFundadorDev;
   const isFundadorDev = rbac.isFundadorDev;
   const isSuperAdmin = rbac.isSuperAdmin;
   const normRoles = rbac.normalizedRoles;
   const isModuleAdmin = normRoles.includes('admin') || rbac.roleNames.includes('module_admin') || isSuperAdmin;
   const isCoordinadorGeneral =
     normRoles.includes('coordinador_general') ||
-    legacyUser?.sub_rol?.toLowerCase().includes('coordinador general') ||
+    (!simulatedRole && legacyUser?.sub_rol?.toLowerCase().includes('coordinador general')) ||
     isSuperAdmin;
   const isCoordinador = normRoles.includes('coordinador') || isCoordinadorGeneral || isModuleAdmin;
   const isSupervisor = normRoles.includes('supervisor') || isCoordinador;
+  const isTransitorio = normRoles.includes('transitorio');
 
   const canManageUsers = isSuperAdmin || isModuleAdmin || isCoordinadorGeneral;
   const moduleFlags = governance.modules;
@@ -366,7 +395,11 @@ export default async function AdminHomePage() {
         ? 'Admin'
         : (isCoordinadorGeneral
           ? 'Coordinador General'
-          : (isCoordinador ? 'Coordinador' : (isSupervisor ? 'Supervisor' : 'Analista - Operador')))));
+          : (isCoordinador
+            ? 'Coordinador'
+            : (isSupervisor
+              ? 'Supervisor'
+              : (isTransitorio ? 'Visitante / Transitorio' : 'Analista - Operador'))))));
   const initials = displayName
     .split(' ')
     .map((w: string) => w[0])
@@ -376,6 +409,11 @@ export default async function AdminHomePage() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-blue-600/30 selection:text-blue-200">
+      {/* Banner superior persistente cuando Fundador Dev simula otro rol */}
+      {realIsFundadorDev && simulatedRole && (
+        <DevImpersonationBanner simulatedRole={simulatedRole} />
+      )}
+
       {/* ── 1. NAVBAR ────────────────────────────────────────────── */}
       <header className="sticky top-0 z-50 w-full border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
@@ -417,6 +455,14 @@ export default async function AdminHomePage() {
               isFundadorDev={isFundadorDev}
               canOpen={canGovModal}
             />
+
+            {/* 🩺 Dev Command Center: Monitor de Salud + Ver como otro rol (Solo Fundador Dev) */}
+            {realIsFundadorDev && (
+              <DevCommandCenterButton
+                isRealFounderDev={realIsFundadorDev}
+                simulatedRole={simulatedRole}
+              />
+            )}
 
             {/* 🐞 Registro Deduplicado de Errores (Solo Fundador Dev & roles autorizados) */}
             <ErrorLogsButton canOpen={canErrorLogsModal} />

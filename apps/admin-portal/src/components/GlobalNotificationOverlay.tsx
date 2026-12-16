@@ -25,8 +25,12 @@ export function GlobalNotificationOverlay() {
 
   const checkNotifications = async () => {
     try {
+      if (typeof window !== 'undefined') {
+        const p = window.location.pathname || '';
+        if (p.startsWith('/login') || p.startsWith('/unauthorized')) return;
+      }
       const res = await fetch('/api/notificaciones');
-      if (!res.ok) return;
+      if (res.status === 401 || !res.ok) return;
 
       const data = await res.json();
       if (!data.success || !Array.isArray(data.notificaciones)) return;

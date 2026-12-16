@@ -1933,6 +1933,15 @@ window.google.script.run = (function() {
                         body: JSON.stringify(args)
                     })
                     .then(async function(res) {
+                        if (res.status === 401) {
+                            try {
+                                if (window.parent && window.parent !== window) {
+                                    window.parent.postMessage({ type: 'NEXUS_SESSION_EXPIRED' }, window.location.origin);
+                                }
+                                (window.top || window).location.href = '/login?expired=1';
+                            } catch (e) {}
+                            throw new Error('Sesión expirada. Redirigiendo al inicio de sesión...');
+                        }
                         const data = await res.json();
                         if (!res.ok) throw new Error(data.error || 'Error en ' + prop);
                         return data;
