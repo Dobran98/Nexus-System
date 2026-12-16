@@ -505,9 +505,10 @@ export function AsysWeeklyScheduleButton() {
       {
         name: 'Salidas Anticipadas y Cierres',
         columns: [
-          { key: 'fechaVet', header: 'Fecha / Hora (VET)', width: 22 },
+          { key: 'fecha', header: 'Fecha', width: 13 },
+          { key: 'hora', header: 'Hora (24h)', width: 14 },
           { key: 'nombre', header: 'Colaborador', width: 28 },
-          { key: 'institucion', header: 'Sede', width: 26 },
+          { key: 'institucion', header: 'Institución (Procedencia)', width: 28 },
           { key: 'tipo', header: 'Tipo Registro', width: 18 },
           { key: 'estado', header: 'Estado Marcaje', width: 28 },
           { key: 'justificacion_estado', header: 'Estado Revisión', width: 18 },

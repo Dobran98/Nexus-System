@@ -487,14 +487,14 @@ export function UnifiedReportsExportPanel({
           name: 'Asistencia Detallada',
           columns: [
             { key: 'date', header: 'Fecha', width: 13 },
+            { key: 'horaEntrada', header: 'Hora Entrada (24h)', width: 18 },
+            { key: 'horaSalida', header: 'Hora Salida (24h)', width: 18 },
             { key: 'semana', header: 'Semana', width: 25 },
             { key: 'name', header: 'Operador / Analista', width: 28 },
             { key: 'institucion', header: 'Institución (Procedencia)', width: 28 },
             { key: 'turno', header: 'Turno', width: 14 },
             { key: 'sedeSemanal', header: 'Área de Trabajo (Esequibo / VP)', width: 24 },
             { key: 'horarioSemanal', header: 'Horario Oficial', width: 15 },
-            { key: 'horaEntrada', header: 'Hora Entrada (VET)', width: 18 },
-            { key: 'horaSalida', header: 'Hora Salida (VET)', width: 18 },
             { key: 'horasTrabajadasDia', header: 'Horas Reg.', width: 12 },
             { key: 'horasHabilesDia', header: 'Horas Hábiles', width: 14 },
             { key: 'efectividadDia', header: 'Efectividad', width: 13 },
@@ -618,7 +618,8 @@ export function UnifiedReportsExportPanel({
         {
           name: 'Salidas Anticipadas y Cierres',
           columns: [
-            { key: 'fechaVet', header: 'Fecha / Hora (VET)', width: 22 },
+            { key: 'fecha', header: 'Fecha', width: 13 },
+            { key: 'hora', header: 'Hora (24h)', width: 14 },
             { key: 'nombre', header: 'Colaborador', width: 28 },
             { key: 'institucion', header: 'Institución (Procedencia)', width: 28 },
             { key: 'turno', header: 'Turno', width: 14 },

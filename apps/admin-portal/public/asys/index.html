@@ -3451,14 +3451,14 @@ document.addEventListener("DOMContentLoaded", function() {
                 data: reportData, 
                 columns:[ 
                     { data: 'date', title: 'Fecha' }, 
+                    { data: 'horaEntrada', title: 'Hora Entrada (24h)' }, 
+                    { data: 'horaSalida', title: 'Hora Salida (24h)' }, 
                     { data: 'semana', title: 'Semana' }, 
                     { data: 'name', title: 'Operador / Analista' }, 
                     { data: 'institucion', title: 'Institución (Procedencia)' }, 
                     { data: 'turno', title: 'Turno' }, 
                     { data: 'sedeSemanal', title: 'Área de Trabajo (Esequibo / VP)' }, 
                     { data: 'horarioSemanal', title: 'Horario Oficial' }, 
-                    { data: 'horaEntrada', title: 'Entrada' }, 
-                    { data: 'horaSalida', title: 'Salida' }, 
                     { data: 'horasTrabajadasDia', title: 'Horas Reg.' }, 
                     { data: 'horasHabilesDia', title: 'Horas Hábiles' }, 
                     { data: 'efectividadDia', title: 'Efectividad' }, 
@@ -3700,7 +3700,37 @@ document.addEventListener("DOMContentLoaded", function() {
             language: { url: "//cdn.datatables.net/plug-ins/1.13.6/i18n/es-ES.json" }, 
             dom: "<'row'<'col-sm-12'B>><'row'<'col-sm-12 col-md-6'l><'col-sm-12 col-md-6'f>><'row'<'col-sm-12'tr>><'row'<'col-sm-12 col-md-5'i><'col-sm-12 col-md-7'p>>", 
             buttons:[
-                { extend: "excelHtml5", text: '<i class="fas fa-file-excel"></i> Excel', className: "btn btn-success", exportOptions: { rows: function(idx, data) { return data.isOperatorOnly !== false; } } }, 
+                {
+                    text: '<i class="fas fa-file-excel"></i> Excel',
+                    className: "btn btn-success",
+                    action: function(e, dt) {
+                        const rows = dt.rows({ search: 'applied' }).data().toArray().filter(function(r) {
+                            return r && r.isOperatorOnly !== false;
+                        });
+                        if (rows.length === 0) {
+                            alert('No hay registros de operadores para exportar con el filtro actual.');
+                            return;
+                        }
+                        const aoa = [['Fecha', 'Hora (24h)', 'Operador / Analista', 'Institución (Procedencia)', 'Turno', 'Tipo', 'Estado', 'Observaciones', 'Distancia (m)']];
+                        rows.forEach(function(r) {
+                            let f = r.fecha || '';
+                            let h = r.hora || '';
+                            if ((!f || !h) && r.timestampIso) {
+                                const dtObj = new Date(r.timestampIso);
+                                if (!isNaN(dtObj.getTime())) {
+                                    f = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas', year: 'numeric', month: '2-digit', day: '2-digit' }).format(dtObj);
+                                    h = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Caracas', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(dtObj);
+                                }
+                            }
+                            aoa.push([f, h, r.name || '', r.institucion || '', r.turno || '', r.type || '', r.status || '', r.notas || '', r.distance ?? 0]);
+                        });
+                        const wb = XLSX.utils.book_new();
+                        const ws = XLSX.utils.aoa_to_sheet(aoa);
+                        XLSX.utils.book_append_sheet(wb, ws, 'Registros Asistencia');
+                        const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+                        XLSX.writeFile(wb, 'Registros_Asistencia_ASYS_' + today + '.xlsx');
+                    }
+                },
                 { extend: "pdfHtml5", text: '<i class="fas fa-file-pdf"></i> PDF', orientation: "landscape", className: "btn btn-danger", exportOptions: { rows: function(idx, data) { return data.isOperatorOnly !== false; } } }, 
                 { extend: "print", text: '<i class="fas fa-print"></i> Imprimir', className: "btn btn-info", exportOptions: { rows: function(idx, data) { return data.isOperatorOnly !== false; } } }
             ] 
@@ -7686,14 +7716,14 @@ function generateXLSXReport(reportData) {
     
     appendSheetFromArray(reportData.entradasSalidas || [], "Entradas y Salidas", {
         date: "Fecha",
+        horaEntrada: "Hora Entrada (24h)",
+        horaSalida: "Hora Salida (24h)",
         semana: "Semana",
         name: "Operador",
         institucion: "Institución (Procedencia)",
         turno: "Turno",
         sedeSemanal: "Área de Trabajo (Esequibo / VP)",
         horarioSemanal: "Horario Oficial",
-        horaEntrada: "Hora Entrada",
-        horaSalida: "Hora Salida",
         horasTrabajadasDia: "Horas Reg.",
         horasHabilesDia: "Horas Hábiles",
         efectividadDia: "Efectividad",

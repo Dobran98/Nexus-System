@@ -27,6 +27,19 @@ function formatVenezuelaTime(dateInput?: Date | string): string {
   });
 }
 
+/** Hora oficial de Venezuela en formato militar 24h (HH:MM:SS), sin AM/PM */
+function formatVenezuelaTime24(dateInput?: Date | string): string {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: VET_TZ,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(d);
+}
+
 function formatVenezuelaDateTime(dateInput?: Date | string): string {
   const d = dateInput ? new Date(dateInput) : new Date();
   if (Number.isNaN(d.getTime())) return '';
@@ -224,8 +237,12 @@ function mapUsuarioToAsysUser(u: any) {
 
 function mapAttendanceRow(r: any) {
   const rawTs = r.timestamp || r.created_at || '';
+  const fecha = rawTs ? getVenezuelaDateYmd(rawTs) : '';
+  const hora = rawTs ? formatVenezuelaTime24(rawTs) : '';
   return {
-    timestamp: rawTs ? formatVenezuelaDateTime(rawTs) : '',
+    fecha,
+    hora,
+    timestamp: fecha && hora ? `${fecha} ${hora}` : (rawTs ? formatVenezuelaDateTime(rawTs) : ''),
     timestampIso: rawTs,
     id_usuario: r.id_usuario || '',
     userId: r.id_usuario || '',
@@ -858,7 +875,7 @@ async function computeCompleteAttendanceReport(
     if (!attMap.has(key)) attMap.set(key, []);
     attMap.get(key)!.push({
       tipo: String(r.tipo || 'Entrada'),
-      timeStr: formatVenezuelaTime(rawTs),
+      timeStr: formatVenezuelaTime24(rawTs),
       tsMs: new Date(rawTs).getTime(),
       estado: String(r.estado || 'Correcto'),
       notas: String(r.notas || ''),
@@ -1058,7 +1075,7 @@ async function computeDetailedHoursReport(
     const ymd = getVenezuelaDateYmd(rawTs);
     const tsMs = new Date(rawTs).getTime();
     if (!ymd || Number.isNaN(tsMs)) return;
-    const timeStr = formatVenezuelaTime(rawTs);
+    const timeStr = formatVenezuelaTime24(rawTs);
     if (!dailyMap[ymd]) dailyMap[ymd] = { records: [], entries: [], exits: [] };
     dailyMap[ymd].records.push({ tsMs, tipo: String(r.tipo || 'Entrada'), timeStr });
   });

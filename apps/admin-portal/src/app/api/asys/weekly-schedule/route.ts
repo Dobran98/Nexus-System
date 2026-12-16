@@ -47,6 +47,31 @@ function formatShortDateEs(ymd: string): string {
   return `${d}/${m}/${y}`;
 }
 
+function formatVetDateYmd(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: VET_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
+
+function formatVetTime24(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: VET_TZ,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(d);
+}
+
 function formatVetDateTime(iso?: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -212,6 +237,8 @@ export async function GET(req: NextRequest) {
     const justifications = (justRes?.data || []).map((r: any) => ({
       id: r.id,
       timestamp: r.timestamp,
+      fecha: formatVetDateYmd(r.timestamp),
+      hora: formatVetTime24(r.timestamp),
       fechaVet: formatVetDateTime(r.timestamp),
       userId: r.id_usuario || '',
       nombre: r.nombre_completo || r.id_usuario || 'Operador',
