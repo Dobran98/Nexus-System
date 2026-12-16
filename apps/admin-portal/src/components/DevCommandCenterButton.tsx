@@ -18,7 +18,18 @@ import {
   X,
 } from 'lucide-react';
 import { ModalPortal } from '@/components/ModalPortal';
-import { ALL_NEXUS_ROLES, NexusRoleKey } from '@/lib/moduleFlags';
+import type { NexusRoleKey } from '@/lib/moduleFlags';
+
+const NEXUS_ROLES_UI: { key: NexusRoleKey; label: string; rank: number }[] = [
+  { key: 'fundador_dev', label: 'Fundador Dev', rank: 60 },
+  { key: 'superadmin', label: 'Superadmin', rank: 50 },
+  { key: 'admin', label: 'Admin', rank: 40 },
+  { key: 'coordinador_general', label: 'Coord. General', rank: 38 },
+  { key: 'coordinador', label: 'Coordinador', rank: 30 },
+  { key: 'supervisor', label: 'Supervisor', rank: 20 },
+  { key: 'analista_operador', label: 'Analista - Operador', rank: 10 },
+  { key: 'transitorio', label: 'Visitante / Transitorio', rank: 5 },
+];
 
 interface DevCommandCenterButtonProps {
   isRealFounderDev: boolean;
@@ -390,7 +401,7 @@ export function DevCommandCenterButton({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {ALL_NEXUS_ROLES.map((r) => {
+                      {NEXUS_ROLES_UI.map((r) => {
                         const isActive =
                           (!simulatedRole && r.key === 'fundador_dev') || simulatedRole === r.key;
                         return (
@@ -442,7 +453,7 @@ export function DevImpersonationBanner({ simulatedRole }: { simulatedRole: Nexus
 
   if (!simulatedRole) return null;
 
-  const roleLabel = ALL_NEXUS_ROLES.find((r) => r.key === simulatedRole)?.label || simulatedRole;
+  const roleLabel = NEXUS_ROLES_UI.find((r) => r.key === simulatedRole)?.label || simulatedRole;
 
   const handleExit = async () => {
     setExiting(true);

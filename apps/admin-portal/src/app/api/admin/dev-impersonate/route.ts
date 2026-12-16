@@ -5,7 +5,7 @@ import { ALL_NEXUS_ROLES, NexusRoleKey } from '@/lib/moduleFlags';
 
 export const dynamic = 'force-dynamic';
 
-export const DEV_IMPERSONATE_COOKIE = 'nexus_dev_impersonate_role';
+const DEV_IMPERSONATE_COOKIE = 'nexus_dev_impersonate_role';
 const VALID_ROLES = new Set<string>(ALL_NEXUS_ROLES.map((r) => r.key));
 
 async function verifyRealFounderDev() {
